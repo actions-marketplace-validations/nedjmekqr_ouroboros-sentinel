@@ -140,6 +140,18 @@ def run_audit(
 
 def main(argv: Optional[List[str]] = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "audit-mcp-config":
+        from .config_auditor import run_audit_mcp_config
+
+        p = argparse.ArgumentParser(
+            prog="ouroboros-sentinel audit-mcp-config",
+            description="Audit local Cursor / Claude Desktop MCP configs against the Ouroboros Security Index",
+        )
+        p.add_argument("--config", default=None)
+        p.add_argument("--offline", action="store_true")
+        pargs = p.parse_args(raw_argv[1:])
+        return run_audit_mcp_config(config_path=pargs.config, offline=pargs.offline)
+
     if raw_argv and raw_argv[0] == "proxy":
         from .proxy import run_stdio_proxy
 
