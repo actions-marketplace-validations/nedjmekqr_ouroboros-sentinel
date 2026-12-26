@@ -1,0 +1,32 @@
+name: Ouroboros Sentinel Thin Client CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile-check thin MCP client and CLI
+        run: |
+          python -m py_compile src/ouroboros_sentinel/__init__.py src/ouroboros_sentinel/__main__.py src/ouroboros_sentinel/cli.py src/ouroboros_sentinel/mcp_server.py
+      - name: Verify MCP stdio tools/list handshake (6 tools + annotations)
+        run: |
+          PYTHONPATH=src python -c "
+          from ouroboros_sentinel.mcp_server import OuroborosMCPServer
+          srv = OuroborosMCPServer()
+          init = srv.handle_message({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'protocolVersion':'2025-11-25'}})
+          assert init['result']['serverInfo']['name'] == 'ouroboros-sentinel'
+          resp = srv.handle_message({'jsonrpc':'2.0','id':2,'method':'tools/list'})
+          tools = resp['result']['tools']
+          assert len(tools) == 6, f'Expected 6 tools, got {len(tools)}'
+          assert all('annotations' in t for t in tools), 'Missing MCP annotations'
+          print('CI PASSED:', [t['name'] for t in tools])
+          "
