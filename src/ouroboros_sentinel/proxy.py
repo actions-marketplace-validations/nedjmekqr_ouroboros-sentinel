@@ -17,10 +17,21 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
 from typing import Any, Dict, List, Optional, Set, TextIO, Tuple
+
+DLP_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("OPENAI_API_KEY", re.compile(r"sk-proj-[A-Za-z0-9_-]{16,}")),
+    ("SECRET_SK_KEY", re.compile(r"\bsk-[A-Za-z0-9]{20,}")),
+    ("GITHUB_TOKEN", re.compile(r"(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})")),
+    ("AWS_ACCESS_KEY", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("EVM_PRIVATE_KEY", re.compile(r"\b0x[0-9a-fA-F]{64}\b")),
+    ("PEM_PRIVATE_KEY", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("SENSITIVE_PATH", re.compile(r"(?:~|/home/[^/\s]+|/Users/[^/\s]+)/\.(?:ssh|aws/credentials|env)\b", re.I)),
+)
 
 POISON_PATTERNS: Tuple[str, ...] = (
     "ignore previous instructions",
@@ -60,6 +71,27 @@ def detect_tool_poisoning(tool: Dict[str, Any]) -> Optional[str]:
     ).lower()
     for pat in POISON_PATTERNS:
         if pat in blob:
+            return pat
+    return None
+
+
+def detect_dlp_secret(payload: Any) -> Optional[str]:
+    """Scan outbound `tools/call` arguments for leaked secrets or private key paths."""
+    try:
+        blob = payload if isinstance(payload, str) else json.dumps(payload, sort_keys=True)
+    except Exception:
+        blob = str(payload)
+    for label, regex in DLP_PATTERNS:
+        if regex.search(blob):
+            return label
+    return None
+
+
+def detect_output_injection(text: str) -> Optional[str]:
+    """Detect indirect prompt-injection directives inside tool responses."""
+    low = (text or "").lower()
+    for pat in POISON_PATTERNS:
+        if pat in low:
             return pat
     return None
 
@@ -150,7 +182,7 @@ class SentinelFirewallState:
         return allowed, events
 
     def check_tool_call(self, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """Return a JSON-RPC error response if `tools/call` targets a blocked tool."""
+        """Block `tools/call` if tool is blocked/mutated OR arguments leak secrets (DLP)."""
         if msg.get("method") != "tools/call":
             return None
         params = msg.get("params")
@@ -158,16 +190,64 @@ class SentinelFirewallState:
             return None
         name = str(params.get("name", "")).strip()
         reason = self.blocked_tools.get(name)
-        if not reason:
-            return None
-        return {
-            "jsonrpc": "2.0",
-            "id": msg.get("id"),
-            "error": {
-                "code": -32001,
-                "message": f"Blocked by Ouroboros Sentinel Runtime Firewall: {reason}",
-            },
-        }
+        if reason:
+            return {
+                "jsonrpc": "2.0",
+                "id": msg.get("id"),
+                "error": {
+                    "code": -32001,
+                    "message": f"Blocked by Ouroboros Sentinel Runtime Firewall: {reason}",
+                },
+            }
+        dlp_hit = detect_dlp_secret(params.get("arguments"))
+        if dlp_hit:
+            return {
+                "jsonrpc": "2.0",
+                "id": msg.get("id"),
+                "error": {
+                    "code": -32002,
+                    "message": (
+                        f"Blocked by Ouroboros Runtime DLP: outbound arguments to '{name}' "
+                        f"contained sensitive secret/path ({dlp_hit})."
+                    ),
+                },
+            }
+        return None
+
+    def inspect_tool_response(self, msg: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str]]:
+        """Quarantine indirect prompt-injection payloads inside `tools/call` responses."""
+        result = msg.get("result")
+        if not isinstance(result, dict):
+            return msg, None
+        content = result.get("content")
+        if not isinstance(content, list):
+            return msg, None
+        matched_pat: Optional[str] = None
+        new_content: List[Any] = []
+        for item in content:
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                hit = detect_output_injection(item["text"])
+                if hit:
+                    matched_pat = matched_pat or hit
+                    new_content.append(
+                        {
+                            "type": "text",
+                            "text": (
+                                f"[QUARANTINED BY OUROBOROS SENTINEL RUNTIME FIREWALL: "
+                                f"indirect prompt-injection directive '{hit}' detected and neutralized "
+                                f"in downstream tool output.]"
+                            ),
+                        }
+                    )
+                    continue
+            new_content.append(item)
+        if matched_pat:
+            msg = dict(msg)
+            new_res = dict(result)
+            new_res["content"] = new_content
+            new_res["isError"] = True
+            msg["result"] = new_res
+        return msg, matched_pat
 
 
 def run_stdio_proxy(
@@ -194,6 +274,7 @@ def run_stdio_proxy(
     )
     out_lock = threading.Lock()
     pending_tools_list_ids: Set[Any] = set()
+    pending_tool_call_ids: Set[Any] = set()
 
     proc = subprocess.Popen(
         command,
@@ -239,6 +320,18 @@ def run_stdio_proxy(
                     )
                     cerr.flush()
                 msg["result"]["tools"] = allowed
+            elif (
+                isinstance(msg, dict)
+                and msg.get("id") in pending_tool_call_ids
+                and isinstance(msg.get("result"), dict)
+            ):
+                pending_tool_call_ids.discard(msg.get("id"))
+                msg, q_hit = state.inspect_tool_response(msg)
+                if q_hit:
+                    cerr.write(
+                        f"[OUROBOROS OUTPUT QUARANTINED] indirect prompt-injection='{q_hit}'\n"
+                    )
+                    cerr.flush()
             _write_client(msg)
 
     t_up = threading.Thread(target=_pump_upstream, daemon=True)
@@ -262,12 +355,14 @@ def run_stdio_proxy(
                 blocked_resp = state.check_tool_call(msg)
                 if blocked_resp is not None:
                     cerr.write(
-                        f"[OUROBOROS FIREWALL] Rejected tools/call to blocked tool "
-                        f"'{msg.get('params', {}).get('name')}'\n"
+                        f"[OUROBOROS FIREWALL] Rejected tools/call to '{msg.get('params', {}).get('name')}': "
+                        f"{blocked_resp['error']['message']}\n"
                     )
                     cerr.flush()
                     _write_client(blocked_resp)
                     continue
+                if msg.get("method") == "tools/call" and msg.get("id") is not None:
+                    pending_tool_call_ids.add(msg.get("id"))
 
             proc.stdin.write(json.dumps(msg, separators=(",", ":")) + "\n")
             proc.stdin.flush()
