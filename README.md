@@ -1,10 +1,12 @@
-# Ouroboros Sentinel v3.3 — MCP & AI-Agent Security Oracle
+# Ouroboros Sentinel — MCP & AI-Agent Security Oracle
 
-[![Ouroboros Sentinel](https://sentinel.ouroboros-sentinel.workers.dev/badge/nedjmekqr/ouroboros-sentinel.svg)](https://sentinel.ouroboros-sentinel.workers.dev/verify/1)
-[![Glama MCP Server](https://glama.ai/mcp/servers/nedjmekqr/ouroboros-sentinel/badge)](https://glama.ai/mcp/servers/nedjmekqr/ouroboros-sentinel)
+[![Ouroboros Sentinel](https://ouroboros-sentinel.dev/badge/nedjmekqr/ouroboros-sentinel.svg)](https://ouroboros-sentinel.dev/trust/nedjmekqr/ouroboros-sentinel)
+[![PyPI](https://img.shields.io/pypi/v/ouroboros-sentinel?color=111110&label=PyPI)](https://pypi.org/project/ouroboros-sentinel/)
+[![License](https://img.shields.io/badge/License-Proprietary_%E2%80%94_All_Rights_Reserved-111110)](./LICENSE)
 [![Thin Client CI](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/ci.yml)
-[![TensorBlock MCP Index](https://img.shields.io/badge/TensorBlock-Indexed_MCP-0ea5e9)](https://tensorblock.co/mcp/servers/github-nedjmekqr-ouroboros-sentinel-2aa5a81e)
-[![Install in Cursor](https://img.shields.io/badge/Install_in-Cursor-000000?style=flat&logo=cursor&logoColor=white)](cursor://anysphere.cursor-deeplink/mcp/install?name=ouroboros-sentinel&config=eyJ1cmwiOiJodHRwczovL3NlbnRpbmVsLm91cm9ib3Jvcy1zZW50aW5lbC53b3JrZXJzLmRldi9tY3AifQ==)
+[![GitHub Marketplace](https://img.shields.io/badge/GitHub_Marketplace-SARIF_Action-0E8A5F)](https://github.com/marketplace/actions/ouroboros-sentinel-security-audit)
+[![Official MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.nedjmekqr-111110)](https://registry.modelcontextprotocol.io/v0.1/servers?search=ouroboros-sentinel)
+[![TensorBlock MCP Index](https://img.shields.io/badge/TensorBlock-Indexed_MCP-0E8A5F)](https://tensorblock.co/mcp/servers/github-nedjmekqr-ouroboros-sentinel-2aa5a81e)
 
 Zero-dependency **Python AST (10 checks) + TypeScript/JS (6 checks) MCP Security Auditor**, **Cryptographic MCP Rug-Pull Firewall**, **SARIF 2.1.0 GitHub Action**, and **Base Mainnet (Chain ID 8453) EIP-712 / `x402` v2** verification oracle.
 
@@ -16,13 +18,13 @@ Zero-dependency **Python AST (10 checks) + TypeScript/JS (6 checks) MCP Security
 
 | Goal | Action | Cost |
 |---|---|---|
-| **Scan any GitHub PR or Python / TS file** | [**Run Free Edge Audit →**](https://sentinel.ouroboros-sentinel.workers.dev/scan) | **Free** (zero signup) |
-| **Add Hosted MCP to Cursor / Claude Code** | `claude mcp add --transport http ouroboros https://sentinel.ouroboros-sentinel.workers.dev/mcp` | **Free** (zero install) |
-| **Fix a Vulnerability + Add SARIF CI + Badge (24h)** | [**Pay $99 via PayPal.Me →**](https://paypal.me/medkhattab/99USD) · or [Base USDC](https://sentinel.ouroboros-sentinel.workers.dev/scan#checkout) | **$99 one-time** |
-| **Full-Repo 48-Hour Hardening Sprint** | [**Pay $750 via PayPal.Me →**](https://paypal.me/medkhattab/750USD) · or [Base USDC](https://sentinel.ouroboros-sentinel.workers.dev/scan#checkout) | **$750 one-time** |
+| **Scan any GitHub PR or Python / TS file** | [**Run Free Edge Audit →**](https://ouroboros-sentinel.dev/scan) | **Free** (zero signup) |
+| **Add Hosted MCP to Cursor / Claude Code** | `claude mcp add --transport http ouroboros https://ouroboros-sentinel.dev/mcp` | **Free** (zero install) |
+| **Fix a Vulnerability + Add SARIF CI + Badge (24h)** | [**Pay $99 via PayPal.Me →**](https://paypal.me/medkhattab/99USD) · or [Base USDC](https://ouroboros-sentinel.dev/scan#checkout) | **$99 one-time** |
+| **Full-Repo 48-Hour Hardening Sprint** | [**Pay $750 via PayPal.Me →**](https://paypal.me/medkhattab/750USD) · or [Base USDC](https://ouroboros-sentinel.dev/scan#checkout) | **$750 one-time** |
 | **Continuous Automated PR Guard** | [**Starter ($290/mo)**](https://paypal.me/medkhattab/290USD) · [**Institutional ($650/mo)**](https://paypal.me/medkhattab/650USD) | **PayPal.Me or 0%-fee Base USDC** |
 
-*If you cloned this repo to test it, give it a **★ Star** and try a free live scan at [sentinel.ouroboros-sentinel.workers.dev/scan](https://sentinel.ouroboros-sentinel.workers.dev/scan).*
+*If you cloned this repo to test it, give it a **★ Star** and try a free live scan at [ouroboros-sentinel.dev/scan](https://ouroboros-sentinel.dev/scan).*
 
 ---
 
@@ -30,11 +32,11 @@ Zero-dependency **Python AST (10 checks) + TypeScript/JS (6 checks) MCP Security
 
 | Surface | Live URL |
 |---|---|
-| **Real-Time Telemetry Operations Console** | https://sentinel.ouroboros-sentinel.workers.dev/ |
-| **Zero-Signup Public GitHub PR / File Scanner & Checkout** | https://sentinel.ouroboros-sentinel.workers.dev/scan |
-| **Zero-Install Hosted Remote MCP (Streamable HTTP)** | `https://sentinel.ouroboros-sentinel.workers.dev/mcp` |
-| **Hall of Proof Security Leaderboard** | https://sentinel.ouroboros-sentinel.workers.dev/leaderboard |
-| **Investor & Due-Diligence Trust Page** | https://sentinel.ouroboros-sentinel.workers.dev/trust/nedjmekqr/ouroboros-sentinel |
+| **Real-Time Telemetry Operations Console** | https://ouroboros-sentinel.dev/ |
+| **Zero-Signup Public GitHub PR / File Scanner & Checkout** | https://ouroboros-sentinel.dev/scan |
+| **Zero-Install Hosted Remote MCP (Streamable HTTP)** | `https://ouroboros-sentinel.dev/mcp` |
+| **Hall of Proof Security Leaderboard** | https://ouroboros-sentinel.dev/leaderboard |
+| **Investor & Due-Diligence Trust Page** | https://ouroboros-sentinel.dev/trust/nedjmekqr/ouroboros-sentinel |
 | **Live Telemetry & Reputation APIs** | `/api/v1/telemetry` · `/api/v1/reputation/<org>/<repo>` |
 | **HTTP 402 (`x402` v2) Paid Oracle (`$0.02` / `$1.00` Base USDC)** | `POST /x402/mcp-check` · `POST /x402/audit` · `/.well-known/x402` |
 | **AI-Agent Discovery** | `/llms.txt` · `/openapi.json` |
@@ -84,7 +86,7 @@ jobs:
 ## 5-Second Zero-Install Remote MCP Setup (Cursor / Claude Code / Antigravity)
 
 ```bash
-claude mcp add --transport http ouroboros https://sentinel.ouroboros-sentinel.workers.dev/mcp
+claude mcp add --transport http ouroboros https://ouroboros-sentinel.dev/mcp
 ```
 
 Or click the **Install in Cursor** badge at the top, or run the local stdio proxy via `python -m ouroboros_sentinel.mcp_server`.
@@ -95,7 +97,7 @@ Or click the **Install in Cursor** badge at the top, or run the local stdio prox
 
 ```bash
 # 1. Trigger HTTP 402 Payment Required ($1.00 USDC on Base Mainnet eip155:8453)
-curl -i -X POST https://sentinel.ouroboros-sentinel.workers.dev/x402/audit \
+curl -i -X POST https://ouroboros-sentinel.dev/x402/audit \
   -H "Content-Type: application/json" \
   -d '{"github_url":"https://github.com/Polymarket/agents/blob/main/agents/application/trade.py"}'
 
