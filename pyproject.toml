@@ -11,7 +11,7 @@ license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = []
 authors = [
-  { name = "Ouroboros Sentinel", email = "nedjmekqr@gmail.com" }
+  { name = "Ouroboros Sentinel", email = "security@ouroboros-sentinel.dev" }
 ]
 keywords = ["mcp", "security", "ai-agents", "dlp", "prompt-injection", "cursor", "claude", "sarif"]
 classifiers = [
@@ -26,9 +26,9 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://sentinel.ouroboros-sentinel.workers.dev"
+Homepage = "https://ouroboros-sentinel.dev"
 Repository = "https://github.com/nedjmekqr/ouroboros-sentinel"
-"Security Index" = "https://sentinel.ouroboros-sentinel.workers.dev/index"
+"Security Index" = "https://ouroboros-sentinel.dev/index"
 "GitHub Marketplace" = "https://github.com/marketplace/actions/ouroboros-sentinel-security-audit"
 
 [project.scripts]
