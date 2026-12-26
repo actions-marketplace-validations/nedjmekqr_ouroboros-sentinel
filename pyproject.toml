@@ -4,14 +4,37 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ouroboros-sentinel"
-version = "2.1.0"
-description = "Zero-Simulation Base Mainnet (8453) Oracle, AST Security Auditor & Webhook Gateway"
+version = "3.10.0"
+description = "Zero-dependency MCP security CLI, local stdio Rug-Pull & DLP proxy, Cursor/Claude config auditor, and Cloudflare Edge attestation client."
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = []
+authors = [
+  { name = "Ouroboros Sentinel", email = "nedjmekqr@gmail.com" }
+]
+keywords = ["mcp", "security", "ai-agents", "dlp", "prompt-injection", "cursor", "claude", "sarif"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Security",
+]
+
+[project.urls]
+Homepage = "https://sentinel.ouroboros-sentinel.workers.dev"
+Repository = "https://github.com/nedjmekqr/ouroboros-sentinel"
+"Security Index" = "https://sentinel.ouroboros-sentinel.workers.dev/index"
+"GitHub Marketplace" = "https://github.com/marketplace/actions/ouroboros-sentinel-security-audit"
 
 [project.scripts]
 ouroboros-sentinel = "ouroboros_sentinel.cli:main"
+sentinel-proxy = "ouroboros_sentinel.proxy:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["ouroboros_sentinel*"]
