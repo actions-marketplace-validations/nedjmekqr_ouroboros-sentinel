@@ -139,6 +139,29 @@ def run_audit(
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv and raw_argv[0] == "proxy":
+        from .proxy import run_stdio_proxy
+
+        p = argparse.ArgumentParser(
+            prog="ouroboros-sentinel proxy",
+            description="Runtime MCP Rug-Pull Firewall",
+        )
+        p.add_argument("--lock", default="mcp-lock.json")
+        p.add_argument("--update-lock", action="store_true")
+        p.add_argument("--strict", action="store_true")
+        p.add_argument("command", nargs=argparse.REMAINDER)
+        pargs = p.parse_args(raw_argv[1:])
+        cmd = list(pargs.command)
+        if cmd and cmd[0] == "--":
+            cmd = cmd[1:]
+        return run_stdio_proxy(
+            cmd,
+            lock_file=pargs.lock,
+            update_lock=pargs.update_lock,
+            strict=pargs.strict,
+        )
+
     parser = argparse.ArgumentParser(
         prog="ouroboros-sentinel",
         description="Ouroboros Sentinel Thin Edge Security CLI & MCP Client",
