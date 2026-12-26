@@ -18,9 +18,9 @@ Zero-dependency **Python AST (10 checks) + TypeScript/JS (6 checks) MCP Security
 |---|---|---|
 | **Scan any GitHub PR or Python / TS file** | [**Run Free Edge Audit →**](https://sentinel.ouroboros-sentinel.workers.dev/scan) | **Free** (zero signup) |
 | **Add Hosted MCP to Cursor / Claude Code** | `claude mcp add --transport http ouroboros https://sentinel.ouroboros-sentinel.workers.dev/mcp` | **Free** (zero install) |
-| **Fix a Vulnerability + Add SARIF CI + Badge (24h)** | [**Pay $99 via PayPal / Card →**](https://paypal.me/medkhattab/99USD) · or [Base USDC](/scan) | **$99 one-time** |
-| **Full-Repo 48-Hour Hardening Sprint** | [**Pay $750 via PayPal / Card →**](https://paypal.me/medkhattab/750USD) · or [Base USDC](/scan) | **$750 one-time** |
-| **Continuous Automated PR Guard** | [**Starter ($290/mo)**](https://paypal.me/medkhattab/290USD) · [**Institutional ($650/mo)**](https://paypal.me/medkhattab/650USD) | **0%-fee Base USDC or PayPal** |
+| **Fix a Vulnerability + Add SARIF CI + Badge (24h)** | [**Book $99 Micro-Sprint (Base USDC / PayPal Invoice) →**](https://sentinel.ouroboros-sentinel.workers.dev/scan#checkout) | **$99 one-time** |
+| **Full-Repo 48-Hour Hardening Sprint** | [**Book $750 Hardening Sprint (Base USDC / PayPal Invoice) →**](https://sentinel.ouroboros-sentinel.workers.dev/scan#checkout) | **$750 one-time** |
+| **Continuous Automated PR Guard** | [**Starter ($290/mo) / Institutional ($650/mo) →**](https://sentinel.ouroboros-sentinel.workers.dev/scan#checkout) | **0%-fee Base USDC or PayPal** |
 
 *If you cloned this repo to test it, give it a **★ Star** and try a free live scan at [sentinel.ouroboros-sentinel.workers.dev/scan](https://sentinel.ouroboros-sentinel.workers.dev/scan).*
 
