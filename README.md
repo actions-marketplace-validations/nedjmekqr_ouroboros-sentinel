@@ -8,7 +8,7 @@
 
 Zero-dependency **Python AST (10 checks) + TypeScript/JS (6 checks) MCP Security Auditor**, **Cryptographic MCP Rug-Pull Firewall**, **SARIF 2.1.0 GitHub Action**, and **Base Mainnet (Chain ID 8453) EIP-712 / `x402` v2** verification oracle.
 
-> **Open-Core Client:** This MIT repository ships the thin zero-dependency MCP stdio proxy, Edge CLI, and SARIF GitHub Action backed by our live Cloudflare Edge Oracle (`https://sentinel.ouroboros-sentinel.workers.dev`).
+> **Official Client (Proprietary — All Rights Reserved):** This repository distributes the official Ouroboros Sentinel MCP client, stdio proxy, Edge CLI, and SARIF GitHub Action backed by our Cloudflare Edge Oracle (`https://ouroboros-sentinel.dev`). Copyright © 2026 Ouroboros Sentinel. All rights reserved. See [LICENSE](./LICENSE) for commercial licensing terms.
 
 ---
 
