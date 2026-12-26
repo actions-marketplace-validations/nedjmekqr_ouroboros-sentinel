@@ -211,11 +211,16 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "properties": {
                 "server_id": {
                     "type": "string",
-                    "description": "Unique MCP server identifier (e.g. 'org/mcp-server').",
+                    "description": (
+                        "Unique MCP server identifier (e.g. 'org/mcp-server')."
+                    ),
                 },
                 "tools": {
                     "type": "array",
-                    "description": "List of MCP tool definition objects (name, description, inputSchema).",
+                    "description": (
+                        "List of MCP tool definitions "
+                        "(name, description, inputSchema)."
+                    ),
                     "items": {"type": "object"},
                 },
             },
