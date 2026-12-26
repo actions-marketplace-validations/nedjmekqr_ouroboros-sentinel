@@ -30,3 +30,17 @@ jobs:
           assert all('annotations' in t for t in tools), 'Missing MCP annotations'
           print('CI PASSED:', [t['name'] for t in tools])
           "
+
+  dogfood-marketplace-action:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Ouroboros Sentinel GitHub Marketplace Action (SARIF)
+        uses: nedjmekqr/ouroboros-sentinel@v3.10.0
+        with:
+          target-path: src/ouroboros_sentinel
+          fail-on-error: 'true'
+          upload-sarif: 'true'
