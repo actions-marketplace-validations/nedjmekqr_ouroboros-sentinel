@@ -41,6 +41,12 @@ jobs:
       - name: Run Ouroboros Sentinel GitHub Marketplace Action (SARIF)
         uses: nedjmekqr/ouroboros-sentinel@v3.10.0
         with:
-          target-path: src/ouroboros_sentinel
-          fail-on-error: 'true'
-          upload-sarif: 'true'
+          target: src/ouroboros_sentinel/mcp_server.py
+          format: sarif
+          sarif_file: ouroboros-sentinel.sarif
+          fail_on_findings: 'true'
+      - name: Upload SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ouroboros-sentinel.sarif
