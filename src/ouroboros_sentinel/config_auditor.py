@@ -30,6 +30,34 @@ SECRET_PATTERNS = (
 
 SHELL_COMMANDS = {"sh", "bash", "zsh", "cmd", "cmd.exe", "powershell", "pwsh"}
 
+TRIFECTA_PRIVATE_KEYWORDS = (
+    "filesystem", "file", "fs", "postgres", "sqlite", "mysql", "mongo", "db",
+    "git", "github", "notion", "slack", "gmail", "drive", "vault", "obsidian",
+    "memory", "local", "code", "workspace",
+)
+TRIFECTA_UNTRUSTED_KEYWORDS = (
+    "fetch", "web", "browser", "playwright", "puppeteer", "firecrawl", "search",
+    "tavily", "exa", "gmail", "github", "reddit", "slack", "discord", "email",
+    "scrape", "crawl",
+)
+TRIFECTA_EGRESS_KEYWORDS = (
+    "fetch", "http", "curl", "slack", "gmail", "email", "github", "webhook",
+    "discord", "twitter", "browser", "playwright", "send", "post", "mail",
+)
+
+
+def classify_trifecta_capabilities(name: str, joined_cmd: str) -> List[str]:
+    """Tag an MCP server with Lethal Trifecta risk capabilities."""
+    blob = f"{name} {joined_cmd}".lower()
+    tags: List[str] = []
+    if any(k in blob for k in TRIFECTA_PRIVATE_KEYWORDS):
+        tags.append("PRIVATE_DATA")
+    if any(k in blob for k in TRIFECTA_UNTRUSTED_KEYWORDS):
+        tags.append("UNTRUSTED_INPUT")
+    if any(k in blob for k in TRIFECTA_EGRESS_KEYWORDS):
+        tags.append("EXTERNAL_EGRESS")
+    return tags
+
 
 def discover_mcp_configs() -> List[Path]:
     """Return existing Cursor / Claude Desktop / project MCP config files."""
@@ -177,12 +205,14 @@ def audit_mcp_config_dict(
                 }
             )
 
+        trifecta_tags = classify_trifecta_capabilities(name, f"{joined} {url}")
         findings.extend(srv_findings)
         server_reports.append(
             {
                 "name": name,
                 "transport": "remote-http" if is_remote else "stdio",
                 "sentinel_proxy_protected": is_proxied,
+                "trifecta_capabilities": trifecta_tags,
                 "index_match": matched_index["repository"] if matched_index else None,
                 "index_status": (
                     ("PASS" if matched_index["passed"] else "FAIL")
@@ -193,10 +223,32 @@ def audit_mcp_config_dict(
             }
         )
 
+    # Cross-Server "Lethal Trifecta" detection across unproxied servers
+    unproxied = [s for s in server_reports if not s["sentinel_proxy_protected"]]
+    priv_srvs = [s["name"] for s in unproxied if "PRIVATE_DATA" in s["trifecta_capabilities"]]
+    untr_srvs = [s["name"] for s in unproxied if "UNTRUSTED_INPUT" in s["trifecta_capabilities"]]
+    egr_srvs = [s["name"] for s in unproxied if "EXTERNAL_EGRESS" in s["trifecta_capabilities"]]
+    lethal_trifecta = bool(priv_srvs and untr_srvs and egr_srvs and len(unproxied) >= 2)
+    if lethal_trifecta:
+        findings.append(
+            {
+                "server": "*",
+                "cwe_id": "LETHAL-TRIFECTA",
+                "severity": "HIGH",
+                "message": (
+                    "Cross-Server Lethal Trifecta detected across unproxied MCP servers: "
+                    f"PRIVATE_DATA={priv_srvs}, UNTRUSTED_INPUT={untr_srvs}, EXTERNAL_EGRESS={egr_srvs}. "
+                    "Wrap stdio servers with `python -m ouroboros_sentinel proxy --lock mcp-lock.json -- <cmd>` "
+                    "to enforce bidirectional Runtime DLP and indirect prompt-injection quarantine."
+                ),
+            }
+        )
+
     has_blockers = any(f["severity"] in ("CRITICAL", "HIGH") for f in findings)
     return {
         "passed": not has_blockers,
         "servers_audited": len(server_reports),
+        "lethal_trifecta_detected": lethal_trifecta,
         "blocking_findings": sum(1 for f in findings if f["severity"] in ("CRITICAL", "HIGH")),
         "warnings": sum(1 for f in findings if f["severity"] == "MEDIUM"),
         "servers": server_reports,
