@@ -1,0 +1,6 @@
+"""Module entrypoint for `python -m ouroboros_sentinel`."""
+
+from .cli import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())
