@@ -3,8 +3,8 @@
   "name": "io.github.nedjmekqr/ouroboros-sentinel",
   "title": "Ouroboros Sentinel",
   "description": "MCP security oracle: AST/CWE & MCP-POISON auditor, pre-flight gate, and Rug-Pull Firewall.",
-  "version": "3.10.0",
-  "websiteUrl": "https://sentinel.ouroboros-sentinel.workers.dev",
+  "version": "3.10.3",
+  "websiteUrl": "https://ouroboros-sentinel.dev",
   "repository": {
     "url": "https://github.com/nedjmekqr/ouroboros-sentinel",
     "source": "github"
@@ -12,7 +12,7 @@
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://sentinel.ouroboros-sentinel.workers.dev/mcp"
+      "url": "https://api.ouroboros-sentinel.dev/mcp"
     }
   ]
 }
