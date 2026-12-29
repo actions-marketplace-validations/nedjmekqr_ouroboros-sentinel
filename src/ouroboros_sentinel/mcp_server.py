@@ -727,7 +727,8 @@ class OuroborosMCPServer:
                     {"http_status": status, "result": resp},
                     is_error=True,
                 )
-            entries = resp.get("entries") if isinstance(resp.get("entries"), list) else []
+            raw_entries = resp.get("entries")
+            entries = raw_entries if isinstance(raw_entries, list) else []
             nonce_v = arguments.get("nonce")
             repo_raw = arguments.get("repository")
             if isinstance(nonce_v, int):
@@ -744,7 +745,11 @@ class OuroborosMCPServer:
                     e for e in entries if str(e.get("repository", "")).lower() == low
                 ]
                 return _tool_text_result(
-                    {"repository": repo_raw.strip(), "revoked_count": len(hits), "entries": hits}
+                    {
+                        "repository": repo_raw.strip(),
+                        "revoked_count": len(hits),
+                        "entries": hits,
+                    }
                 )
             return _tool_text_result(resp)
 
