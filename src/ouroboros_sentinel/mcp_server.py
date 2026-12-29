@@ -20,10 +20,10 @@ import urllib.parse
 import urllib.request
 
 SERVER_NAME = "ouroboros-sentinel"
-SERVER_VERSION = "3.2.2"
-DEFAULT_PROTOCOL_VERSION = "2024-11-05"
-SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-11-25")
-DEFAULT_EDGE_URL = "https://sentinel.ouroboros-sentinel.workers.dev"
+SERVER_VERSION = "3.11.0"
+DEFAULT_PROTOCOL_VERSION = "2025-11-25"
+SUPPORTED_PROTOCOL_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+DEFAULT_EDGE_URL = "https://api.ouroboros-sentinel.dev"
 DEFAULT_TIMEOUT_SEC = 30
 USER_AGENT = f"Ouroboros-Sentinel-MCP/{SERVER_VERSION}"
 
@@ -225,6 +225,134 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 },
             },
             "required": ["server_id", "tools"],
+        },
+    },
+    {
+        "name": "get_audit_history",
+        "description": (
+            "Retrieve chronological multi-audit attestation history, CWE deltas, "
+            "revocation flags, and IMPROVED/REGRESSED/STABLE trend for a "
+            "repository."
+        ),
+        "annotations": {
+            "title": "Get Audit History",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "repository": {
+                    "type": "string",
+                    "description": "Repository slug in '<org>/<repo>' format.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
+                    "description": "Maximum number of history records (default 10).",
+                },
+            },
+            "required": ["repository"],
+        },
+    },
+    {
+        "name": "verify_certificate",
+        "description": (
+            "Verify an attestation certificate nonce against the Ouroboros "
+            "Sentinel Edge Oracle (ES256 signature verification, hash chain, "
+            "30-day freshness window, and revocation status)."
+        ),
+        "annotations": {
+            "title": "Verify Certificate",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "nonce": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Attestation nonce number to verify.",
+                },
+            },
+            "required": ["nonce"],
+        },
+    },
+    {
+        "name": "check_revocation_status",
+        "description": (
+            "Check whether an attestation nonce or repository has revoked or "
+            "superseded certificates in /.well-known/revocations.json."
+        ),
+        "annotations": {
+            "title": "Check Revocation Status",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "nonce": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional attestation nonce to check.",
+                },
+                "repository": {
+                    "type": "string",
+                    "description": "Optional repository slug '<org>/<repo>'.",
+                },
+            },
+        },
+    },
+    {
+        "name": "submit_dispute_or_reaudit",
+        "description": (
+            "Submit a public false-positive challenge or post-fix re-audit "
+            "request for a repository attestation (logged at /trust-center)."
+        ),
+        "annotations": {
+            "title": "Submit Dispute or Re-Audit",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "repository": {
+                    "type": "string",
+                    "description": "Repository slug in '<org>/<repo>' format.",
+                },
+                "nonce": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Attestation nonce being disputed.",
+                },
+                "dispute_type": {
+                    "type": "string",
+                    "enum": ["false_positive", "commit_updated", "scope_expansion"],
+                    "description": "Type of dispute or re-audit request.",
+                },
+                "rationale": {
+                    "type": "string",
+                    "minLength": 12,
+                    "description": "Technical rationale or fix commit reference.",
+                },
+            },
+            "required": ["repository", "nonce", "dispute_type", "rationale"],
         },
     },
 ]
@@ -553,6 +681,81 @@ class OuroborosMCPServer:
 
         if name == "verify_before_install":
             return self._verify_before_install(arguments)
+
+        if name == "get_audit_history":
+            repo_raw = arguments.get("repository")
+            if not isinstance(repo_raw, str) or not repo_raw.strip():
+                return _tool_text_result(
+                    {"error": "'repository' must be '<org>/<repo>'."},
+                    is_error=True,
+                )
+            try:
+                org, repo = _normalize_repo_slug(repo_raw)
+            except ValueError as exc:
+                return _tool_text_result({"error": str(exc)}, is_error=True)
+            org_q = urllib.parse.quote(org, safe="")
+            repo_q = urllib.parse.quote(repo, safe="")
+            status, resp = self.http_client(
+                "GET", f"{self.edge_url}/api/v1/history/{org_q}/{repo_q}", None, None
+            )
+            return _tool_text_result(
+                {"http_status": status, "result": resp},
+                is_error=(status < 200 or status >= 300),
+            )
+
+        if name == "verify_certificate":
+            nonce_v = arguments.get("nonce")
+            if not isinstance(nonce_v, int) or nonce_v < 1:
+                return _tool_text_result(
+                    {"error": "'nonce' must be a positive integer."},
+                    is_error=True,
+                )
+            status, resp = self.http_client(
+                "GET", f"{self.edge_url}/api/v1/verify/{nonce_v}", None, None
+            )
+            return _tool_text_result(
+                {"http_status": status, "result": resp},
+                is_error=(status < 200 or status >= 300),
+            )
+
+        if name == "check_revocation_status":
+            status, resp = self.http_client(
+                "GET", f"{self.edge_url}/.well-known/revocations.json", None, None
+            )
+            if status < 200 or status >= 300 or not isinstance(resp, dict):
+                return _tool_text_result(
+                    {"http_status": status, "result": resp},
+                    is_error=True,
+                )
+            entries = resp.get("entries") if isinstance(resp.get("entries"), list) else []
+            nonce_v = arguments.get("nonce")
+            repo_raw = arguments.get("repository")
+            if isinstance(nonce_v, int):
+                hit = next(
+                    (e for e in entries if int(e.get("nonce") or 0) == nonce_v),
+                    None,
+                )
+                return _tool_text_result(
+                    {"nonce": nonce_v, "revoked": bool(hit), "revocation": hit}
+                )
+            if isinstance(repo_raw, str) and repo_raw.strip():
+                low = repo_raw.strip().lower()
+                hits = [
+                    e for e in entries if str(e.get("repository", "")).lower() == low
+                ]
+                return _tool_text_result(
+                    {"repository": repo_raw.strip(), "revoked_count": len(hits), "entries": hits}
+                )
+            return _tool_text_result(resp)
+
+        if name == "submit_dispute_or_reaudit":
+            status, resp = self.http_client(
+                "POST", f"{self.edge_url}/api/v1/disputes", arguments, None
+            )
+            return _tool_text_result(
+                {"http_status": status, "result": resp},
+                is_error=(status < 200 or status >= 300),
+            )
 
         raise KeyError(f"Unknown tool: {name}")
 
