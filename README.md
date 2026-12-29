@@ -1,66 +1,65 @@
-# Ouroboros Sentinel — MCP & AI-Agent Security Oracle
+# Ouroboros Sentinel — MCP & AI-Agent Security Verification Oracle
 
 [![Ouroboros Sentinel](https://ouroboros-sentinel.dev/badge/nedjmekqr/ouroboros-sentinel.svg)](https://ouroboros-sentinel.dev/trust/nedjmekqr/ouroboros-sentinel)
 [![PyPI](https://img.shields.io/pypi/v/ouroboros-sentinel?color=111110&label=PyPI)](https://pypi.org/project/ouroboros-sentinel/)
 [![License](https://img.shields.io/badge/License-Proprietary_%E2%80%94_All_Rights_Reserved-111110)](./LICENSE)
 [![Thin Client CI](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/ci.yml)
+[![Public Benchmark CI](https://github.com/ouroboros-sentinel/mcp-security-bench/actions/workflows/benchmark.yml/badge.svg)](https://github.com/ouroboros-sentinel/mcp-security-bench)
 [![GitHub Marketplace](https://img.shields.io/badge/GitHub_Marketplace-SARIF_Action-0E8A5F)](https://github.com/marketplace/actions/ouroboros-sentinel-security-audit)
 [![Official MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.nedjmekqr-111110)](https://registry.modelcontextprotocol.io/v0.1/servers?search=ouroboros-sentinel)
-[![TensorBlock MCP Index](https://img.shields.io/badge/TensorBlock-Indexed_MCP-0E8A5F)](https://tensorblock.co/mcp/servers/github-nedjmekqr-ouroboros-sentinel-2aa5a81e)
 
-Zero-dependency **Python AST (10 checks) + TypeScript/JS (6 checks) MCP Security Auditor**, **Cryptographic MCP Rug-Pull Firewall**, **SARIF 2.1.0 GitHub Action**, and **Base Mainnet (Chain ID 8453) EIP-712 / `x402` v2** verification oracle.
+Deterministic **Python AST (10 checks) + TypeScript/JS (6 checks) = 16-rule MCP Security Auditor**, local stdio **Cryptographic MCP Rug-Pull Firewall (`sentinel-proxy`)**, **SARIF 2.1.0 GitHub Action**, and offline-verifiable **ECDSA P-256 (`ES256` / RFC 7517 JWKS)** security attestation oracle operated by the DNS-verified GitHub Organization **[github.com/ouroboros-sentinel](https://github.com/ouroboros-sentinel)**.
 
-> **Official Client (Proprietary — All Rights Reserved):** This repository distributes the official Ouroboros Sentinel MCP client, stdio proxy, Edge CLI, and SARIF GitHub Action backed by our Cloudflare Edge Oracle (`https://ouroboros-sentinel.dev`). Copyright © 2026 Ouroboros Sentinel. All rights reserved. See [LICENSE](./LICENSE) for commercial licensing terms.
-
----
-
-## Start in 10 Seconds
-
-| Goal | Action | Cost |
-|---|---|---|
-| **Scan any GitHub PR or Python / TS file** | [**Run Free Edge Audit →**](https://ouroboros-sentinel.dev/scan) | **Free** (zero signup) |
-| **Add Hosted MCP to Cursor / Claude Code** | `claude mcp add --transport http ouroboros https://ouroboros-sentinel.dev/mcp` | **Free** (zero install) |
-| **Fix a Vulnerability + Add SARIF CI + Badge (24h)** | [**Pay $99 via PayPal.Me →**](https://paypal.me/medkhattab/99USD) · or [Base USDC](https://ouroboros-sentinel.dev/scan#checkout) | **$99 one-time** |
-| **Full-Repo 48-Hour Hardening Sprint** | [**Pay $750 via PayPal.Me →**](https://paypal.me/medkhattab/750USD) · or [Base USDC](https://ouroboros-sentinel.dev/scan#checkout) | **$750 one-time** |
-| **Continuous Automated PR Guard** | [**Starter ($290/mo)**](https://paypal.me/medkhattab/290USD) · [**Institutional ($650/mo)**](https://paypal.me/medkhattab/650USD) | **PayPal.Me or 0%-fee Base USDC** |
-
-*If you cloned this repo to test it, give it a **★ Star** and try a free live scan at [ouroboros-sentinel.dev/scan](https://ouroboros-sentinel.dev/scan).*
+> **Official Client (Proprietary — All Rights Reserved):** This repository distributes the official Ouroboros Sentinel MCP thin client, local stdio rug-pull proxy, Edge CLI, and SARIF GitHub Action backed by `https://ouroboros-sentinel.dev`. Copyright © 2026 Ouroboros Sentinel. All rights reserved. See [LICENSE](./LICENSE) for commercial licensing terms. Our public black-box accuracy benchmark corpus is published separately under MIT at [ouroboros-sentinel/mcp-security-bench](https://github.com/ouroboros-sentinel/mcp-security-bench).
 
 ---
 
-## Live Edge Services
+## Institutional Governance, Public Benchmark & Proof
 
-| Surface | Live URL |
+| Verification Surface | Canonical URL |
 |---|---|
-| **Real-Time Telemetry Operations Console** | https://ouroboros-sentinel.dev/ |
-| **Zero-Signup Public GitHub PR / File Scanner & Checkout** | https://ouroboros-sentinel.dev/scan |
-| **Zero-Install Hosted Remote MCP (Streamable HTTP)** | `https://ouroboros-sentinel.dev/mcp` |
-| **Hall of Proof Security Leaderboard** | https://ouroboros-sentinel.dev/leaderboard |
-| **Investor & Due-Diligence Trust Page** | https://ouroboros-sentinel.dev/trust/nedjmekqr/ouroboros-sentinel |
-| **Live Telemetry & Reputation APIs** | `/api/v1/telemetry` · `/api/v1/reputation/<org>/<repo>` |
-| **HTTP 402 (`x402` v2) Paid Oracle (`$0.02` / `$1.00` Base USDC)** | `POST /x402/mcp-check` · `POST /x402/audit` · `/.well-known/x402` |
-| **AI-Agent Discovery** | `/llms.txt` · `/openapi.json` |
+| **Live Public MCP Security Index (1,015+ Audited Servers)** | https://ouroboros-sentinel.dev/index |
+| **Zero-Signup Live GitHub Repo / PR Scanner** | https://ouroboros-sentinel.dev/scan |
+| **Trust Center, Anti-Pay-to-Play Charter & Privacy/Key Custody** | https://ouroboros-sentinel.dev/trust-center |
+| **Reproducible Head-to-Head Benchmarks (Ouroboros vs Bandit vs Semgrep)** | https://ouroboros-sentinel.dev/benchmarks · [GitHub Repo](https://github.com/ouroboros-sentinel/mcp-security-bench) |
+| **ES256-Signed Benchmark Manifest** | https://ouroboros-sentinel.dev/.well-known/benchmark.json |
+| **Public ES256 JWKS (Offline Verification)** | https://ouroboros-sentinel.dev/.well-known/jwks.json |
+| **ES256-Signed Revocation Registry** | https://ouroboros-sentinel.dev/.well-known/revocations.json |
+| **Hosted Remote MCP Server (`2025-11-25`: 10 tools, 6 resources, 3 prompts)** | `https://api.ouroboros-sentinel.dev/mcp` |
+| **Published Pricing & Remediation Tiers** | https://ouroboros-sentinel.dev/pricing |
 
-## 10 Deterministic Security Checks (Python AST + TypeScript/JS MCP)
+---
 
-| Check ID | Severity | What It Catches |
-|---|---|---|
-| **MCP-POISON** | CRITICAL | Indirect prompt-injection / exfiltration instructions hidden in MCP tool docstrings & descriptions |
-| **CWE-798** | CRITICAL | Hardcoded 64-hex EVM private keys & API secret prefixes (`sk-proj-`, `ghp_`, `AKIA`) |
-| **CWE-94** | CRITICAL | Dynamic `eval()`, `exec()`, `new Function()`, or dynamic code execution |
-| **CWE-78** | CRITICAL/HIGH | `os.system()`, `os.popen()`, `subprocess.*(shell=True)`, `child_process.exec()` / `execSync()` |
-| **CWE-89** | HIGH | SQL injection via f-string / template-literal `.execute()` calls |
-| **CWE-502** | HIGH | Unsafe deserialization (`pickle.loads`, `marshal.loads`, `yaml.load` without `SafeLoader`) |
-| **CWE-862** | HIGH | Missing authorization on mutating HTTP routes (with FastAPI router-level `dependencies=[Depends(...)]` awareness) |
-| **CWE-639** | HIGH | IDOR direct lookups (`get_by_id`, `filter_by`, etc.) without ownership checks |
-| **CWE-22** | HIGH | Path traversal on file operations without `.resolve()` / containment checks |
-| **CWE-918** | HIGH | SSRF on dynamic outbound HTTP requests (`requests`, `httpx`, `fetch`) without host allowlists |
+## 16 Deterministic Security Checks (10 Python AST + 6 TypeScript/JS)
 
-Every audit emits a signed **EIP-712 `AuditAttestation`** envelope with a monotonic nonce, SHA-256 diff hash, security grade (`A+`–`F`), and live SVG README badge.
+| Check Class | Languages | Severity | Detection Scope |
+|---|---|---|---|
+| **MCP-POISON** | Python + TS/JS | CRITICAL | Hidden prompt-injection / exfiltration directives in MCP tool descriptions & docstrings |
+| **CWE-78** | Python + TS/JS | CRITICAL | `os.system`, `os.popen`, `subprocess.*(shell=True)`, `child_process.exec` / `execSync` / `spawn(shell:true)` |
+| **CWE-94** | Python + TS/JS | CRITICAL | Dynamic `eval()`, `exec()`, `compile()`, `new Function()`, `vm.runInThisContext()` |
+| **CWE-502** | Python | CRITICAL | Unsafe deserialization (`pickle.loads`, `marshal.loads`, `yaml.load` without `SafeLoader`) |
+| **CWE-798** | Python + TS/JS | HIGH | Hardcoded API keys, 64-hex private keys, DB/API secret literals |
+| **CWE-89** | Python | HIGH | SQL string interpolation (`f-string` / `%` / `+`) passed to `.execute()` |
+| **CWE-22** | Python + TS/JS | HIGH | Unconstrained filesystem reads/writes lacking `realpath()` / `path.resolve()` containment |
+| **CWE-918** | Python + TS/JS | HIGH | Unvalidated dynamic outbound HTTP (`requests`, `httpx`, `fetch`, `axios`) without host allowlists |
+| **CWE-862** | Python | HIGH | Mutating FastAPI/Flask routes lacking route or router-level auth dependencies |
+| **CWE-639** | Python | HIGH | Direct object lookups (`get_by_id`, `filter_by`) without caller ownership verification |
 
-## 1-Minute GitHub Action (Native SARIF 2.1.0 Code Scanning)
+**Explicit Scope Boundary:** Static checks cover Python and TypeScript/JS repositories only (unsupported languages such as Go or Rust are excluded or revoked in `/.well-known/revocations.json`). A passing grade means zero blocking rule matches in the audited scope—not a manual penetration test or formal SOC 2 / ISO 27001 certification.
 
-Drop this into `.github/workflows/ouroboros-sentinel.yml` to block vulnerable PRs and upload native annotations into GitHub's **Security → Code Scanning** tab:
+---
+
+## Data Handling, Telemetry & Key Custody
+
+- **Local `sentinel-proxy` (stdio Rug-Pull Firewall):** 100% local execution with **zero outbound telemetry**. Prompts, tool outputs, and local credentials never leave your machine. Covers local stdio MCP servers (does not intercept unproxied remote HTTP servers or behavioral attacks with unchanged tool schemas).
+- **Hosted Edge Audits (`POST /public/scan`):** Stateless in-memory analysis over TLS 1.3. Raw source code is **not persisted**; only SHA-256 content hashes, rule IDs, line numbers, and public repo slugs are logged for verified public GitHub audits.
+- **Signing-Key Custody:** ECDSA P-256 (`ES256`) private keys are stored solely in encrypted Cloudflare Worker Secrets (`kid: ouroboros-p256-v1`). Verify signatures offline against `/.well-known/jwks.json` and refresh `/.well-known/revocations.json` periodically.
+
+---
+
+## Pinned GitHub Action (Native SARIF 2.1.0 Code Scanning)
+
+Always pin an immutable release tag (never `@main`) in production CI workflows:
 
 ```yaml
 name: Ouroboros Sentinel Security Gate
@@ -72,34 +71,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: nedjmekqr/ouroboros-sentinel@main
+      - uses: nedjmekqr/ouroboros-sentinel@v3.10.1
         with:
           target: src
           format: sarif
           sarif_file: ouroboros-sentinel.sarif
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@v4
         if: always()
         with:
           sarif_file: ouroboros-sentinel.sarif
 ```
 
-## 5-Second Zero-Install Remote MCP Setup (Cursor / Claude Code / Antigravity)
+---
+
+## Zero-Install Remote MCP Setup (Cursor / Claude Code / Antigravity)
 
 ```bash
-claude mcp add --transport http ouroboros https://ouroboros-sentinel.dev/mcp
+claude mcp add --transport http ouroboros https://api.ouroboros-sentinel.dev/mcp
 ```
 
-Or click the **Install in Cursor** badge at the top, or run the local stdio proxy via `python -m ouroboros_sentinel.mcp_server`.
+Or run locally via `pip install ouroboros-sentinel` (`python -m ouroboros_sentinel.mcp_server`).
 
-**Tools exposed (6, all MCP-annotated):** `audit_python_code`, `scan_github_pr`, `check_repo_reputation`, `verify_before_install`, `pin_mcp_manifest` (Cryptographic MCP Rug-Pull Firewall), and `x402_paid_audit`.
+**Exposed MCP Surface (`2025-11-25`):**
+- **10 Annotated Tools:** `audit_python_code`, `scan_github_pr`, `check_repo_reputation`, `verify_before_install`, `pin_mcp_manifest`, `get_audit_history`, `verify_certificate`, `check_revocation_status`, `submit_dispute_or_reaudit`, and `x402_paid_audit`.
+- **6 Resources:** `ouroboros://trust-manifest`, `ouroboros://jwks`, `ouroboros://revocations`, `ouroboros://rules`, `ouroboros://benchmark/latest`, `ouroboros://charter`.
+- **3 Prompts:** `pre_install_security_review`, `audit_pull_request`, `dispute_false_positive`.
 
-## HTTP 402 (`x402` v2) Machine-Payable Base USDC Oracle
+---
 
-```bash
-# 1. Trigger HTTP 402 Payment Required ($1.00 USDC on Base Mainnet eip155:8453)
-curl -i -X POST https://ouroboros-sentinel.dev/x402/audit \
-  -H "Content-Type: application/json" \
-  -d '{"github_url":"https://github.com/Polymarket/agents/blob/main/agents/application/trade.py"}'
-
-# 2. Retry with X-Payment-Tx: <0x_base_tx_hash> to receive the verified EIP-712 attestation
-```
+## Contact & Security Disclosures
+- **Security & Enterprise Pilot Inquiries:** `security@ouroboros-sentinel.dev`
+- **Community Benchmark Challenge PRs:** https://github.com/ouroboros-sentinel/mcp-security-bench
