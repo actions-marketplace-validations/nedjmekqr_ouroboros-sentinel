@@ -25,6 +25,8 @@ Deterministic **Python AST (10 checks) + TypeScript/JS (6 checks) = 16-rule MCP 
 | **ES256-Signed Benchmark Manifest** | https://ouroboros-sentinel.dev/.well-known/benchmark.json |
 | **Public ES256 JWKS (Offline Verification)** | https://ouroboros-sentinel.dev/.well-known/jwks.json |
 | **ES256-Signed Revocation Registry** | https://ouroboros-sentinel.dev/.well-known/revocations.json |
+| **DSSE / in-toto v1 Trust Passport API (OPA / Gateway Admission)** | `https://api.ouroboros-sentinel.dev/api/v1/attestation/<org>/<repo>/dsse.json` |
+| **3-Layer MCP Security Stack (Complementary to Runlayer, Noma & Lakera)** | https://ouroboros-sentinel.dev/compare |
 | **Hosted Remote MCP Server (`2025-11-25`: 10 tools, 6 resources, 3 prompts)** | `https://api.ouroboros-sentinel.dev/mcp` |
 | **Published Pricing & Remediation Tiers** | https://ouroboros-sentinel.dev/pricing |
 
@@ -71,7 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: nedjmekqr/ouroboros-sentinel@v3.10.1
+      - uses: nedjmekqr/ouroboros-sentinel@v3.11.0
         with:
           target: src
           format: sarif

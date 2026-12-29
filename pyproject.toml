@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ouroboros-sentinel"
-version = "3.10.3"
-description = "Zero-dependency MCP security CLI, local stdio Rug-Pull & DLP proxy, Cursor/Claude config auditor, and Cloudflare Edge attestation client."
+version = "3.11.0"
+description = "Layer-1 MCP & AI-Agent Security Verification Oracle: 16 deterministic Python/TypeScript checks, 10-tool MCP server, DSSE/ES256 Trust Passports, local zero-telemetry stdio Rug-Pull Firewall & SARIF 2.1.0 CI Action."
 readme = "README.md"
 license = { text = "Proprietary - All Rights Reserved" }
 requires-python = ">=3.10"
@@ -13,7 +13,7 @@ dependencies = []
 authors = [
   { name = "Ouroboros Sentinel", email = "security@ouroboros-sentinel.dev" }
 ]
-keywords = ["mcp", "security", "ai-agents", "dlp", "prompt-injection", "cursor", "claude", "sarif"]
+keywords = ["mcp", "security", "ai-agents", "dsse", "in-toto", "es256", "prompt-injection", "cursor", "claude", "sarif"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -28,6 +28,8 @@ classifiers = [
 [project.urls]
 Homepage = "https://ouroboros-sentinel.dev"
 Repository = "https://github.com/nedjmekqr/ouroboros-sentinel"
+"Trust Center" = "https://ouroboros-sentinel.dev/trust-center"
+"Public Benchmarks" = "https://github.com/ouroboros-sentinel/mcp-security-bench"
 "Security Index" = "https://ouroboros-sentinel.dev/index"
 "GitHub Marketplace" = "https://github.com/marketplace/actions/ouroboros-sentinel-security-audit"
 
