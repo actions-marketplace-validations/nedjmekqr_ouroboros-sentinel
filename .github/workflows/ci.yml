@@ -17,7 +17,7 @@ jobs:
       - name: Compile-check thin MCP client and CLI
         run: |
           python -m py_compile src/ouroboros_sentinel/__init__.py src/ouroboros_sentinel/__main__.py src/ouroboros_sentinel/cli.py src/ouroboros_sentinel/mcp_server.py
-      - name: Verify MCP stdio tools/list handshake (6 tools + annotations)
+      - name: Verify MCP stdio tools/list handshake (10 tools + annotations)
         run: |
           PYTHONPATH=src python -c "
           from ouroboros_sentinel.mcp_server import OuroborosMCPServer
@@ -26,7 +26,7 @@ jobs:
           assert init['result']['serverInfo']['name'] == 'ouroboros-sentinel'
           resp = srv.handle_message({'jsonrpc':'2.0','id':2,'method':'tools/list'})
           tools = resp['result']['tools']
-          assert len(tools) == 6, f'Expected 6 tools, got {len(tools)}'
+          assert len(tools) == 10, f'Expected 10 tools, got {len(tools)}'
           assert all('annotations' in t for t in tools), 'Missing MCP annotations'
           print('CI PASSED:', [t['name'] for t in tools])
           "
@@ -47,6 +47,6 @@ jobs:
           fail_on_findings: 'true'
       - name: Upload SARIF to GitHub Code Scanning
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: ouroboros-sentinel.sarif
