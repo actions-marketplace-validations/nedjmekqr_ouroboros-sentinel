@@ -95,7 +95,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: nedjmekqr/ouroboros-sentinel@v3.11.2
+      - uses: nedjmekqr/ouroboros-sentinel@5e4637ea532f27985dfa725242aa7ceb32b861bb # v3.11.2
         with:
           target: src
           format: sarif
