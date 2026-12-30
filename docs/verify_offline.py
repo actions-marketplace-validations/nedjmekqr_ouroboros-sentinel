@@ -5,17 +5,19 @@ Verifies an Ouroboros Sentinel Trust Passport 100% offline:
   1. DSSE Pre-Authentication Encoding (PAE) & ES256 signature against local JWKS
      (uses `cryptography` OpenSSL ECDSA P-256 when installed, with pure-stdlib
      NIST P-256 fallback).
-  2. ES256 signature & SHA-256 integrity of local `revocations.json` (required by default).
+  2. ES256 signature, SHA-256 integrity, and max-age freshness of local
+     `revocations.json` (required by default; `--max-revocation-age-hours`, default 168h).
   3. Mandatory certificate freshness window (`expires_at` required, `now <= expires_at`).
   4. Audit verdict (`audit_passed is True`) and revocation status.
-  5. Optional subject SHA-256 and 40-char `gitCommit` binding checks.
+  5. Optional subject SHA-256, 40-char `gitCommit`, and multi-subject release
+     artifact (`--expected-artifact-sha256` / `--expected-artifact-sha512`) bindings.
 
 Exit codes:
   0  VALID
   2  SIGNATURE_INVALID (tampered DSSE/revocations, unknown keyid, or malformed envelope)
   3  EXPIRED (missing or past `expires_at`)
-  4  REVOKED (or missing required `revocations.json`)
-  5  SUBJECT_MISMATCH (`--expected-sha256` or `--expected-commit` mismatch)
+  4  REVOKED (revoked nonce, missing required `revocations.json`, or stale `revocations.json`)
+  5  SUBJECT_MISMATCH (`--expected-sha256`, `--expected-commit`, or artifact digest mismatch)
   6  AUDIT_FAILED (`audit_passed` is false)
 """
 
@@ -202,6 +204,9 @@ def verify_bundle(
     now: float | None = None,
     expected_sha256: str | None = None,
     expected_commit: str | None = None,
+    expected_artifact_sha256: str | None = None,
+    expected_artifact_sha512: str | None = None,
+    max_revocation_age_hours: float | None = 168.0,
     allow_missing_revocations: bool = False,
     allow_failed_audit: bool = False,
     force_stdlib: bool = False,
@@ -246,6 +251,15 @@ def verify_bundle(
         rev_ok, rev_err = verify_revocations_manifest(revocations, jwks, force_stdlib=force_stdlib)
         if not rev_ok:
             return (2, rev_err, None)
+        if max_revocation_age_hours is not None and max_revocation_age_hours > 0:
+            age_sec = now_ts - float(revocations["generated_at"])
+            if age_sec > float(max_revocation_age_hours) * 3600.0:
+                return (
+                    4,
+                    f"REVOCATION_LIST_STALE: revocations.json is {age_sec / 3600.0:.1f}h old "
+                    f"(max {max_revocation_age_hours}h)",
+                    statement,
+                )
 
     predicate = statement.get("predicate") or {}
     expires_at = predicate.get("expires_at")
@@ -282,6 +296,26 @@ def verify_bundle(
         if not re.fullmatch(r"[0-9a-f]{40}", actual_c) or actual_c != want_c:
             return (5, f"SUBJECT_MISMATCH: expected commit {want_c}, got {actual_c or 'none'}", statement)
 
+    if expected_artifact_sha256:
+        want_a256 = expected_artifact_sha256.strip().lower().removeprefix("0x")
+        bound_256 = {
+            str((s.get("digest") or {}).get("sha256") or "").strip().lower().removeprefix("0x")
+            for s in subjects
+            if isinstance(s, dict)
+        }
+        if want_a256 not in bound_256:
+            return (5, f"SUBJECT_MISMATCH: artifact sha256 {want_a256} not bound in DSSE subjects", statement)
+
+    if expected_artifact_sha512:
+        want_a512 = expected_artifact_sha512.strip().lower().removeprefix("0x")
+        bound_512 = {
+            str((s.get("digest") or {}).get("sha512") or "").strip().lower().removeprefix("0x")
+            for s in subjects
+            if isinstance(s, dict)
+        }
+        if want_a512 not in bound_512:
+            return (5, f"SUBJECT_MISMATCH: artifact sha512 {want_a512} not bound in DSSE subjects", statement)
+
     backend = "cryptography-openssl" if (_HAS_CRYPTOGRAPHY and not force_stdlib) else "python-stdlib-p256"
     return (0, f"VALID ({backend}): {predicate.get('repository')} nonce #{nonce} verified offline", statement)
 
@@ -292,12 +326,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--jwks", required=True, help="Path to local JWKS JSON file")
     parser.add_argument("--revocations", help="Path to local ES256-signed revocations.json (required by default)")
     parser.add_argument(
+        "--max-revocation-age-hours",
+        type=float,
+        default=168.0,
+        help="Maximum allowed age of revocations.json in hours (default: 168; 0 disables)",
+    )
+    parser.add_argument(
         "--allow-missing-revocations",
         action="store_true",
         help="Allow offline verification without revocations.json (unsafe if stale list)",
     )
-    parser.add_argument("--expected-sha256", help="Optional expected subject SHA-256 digest")
+    parser.add_argument("--expected-sha256", help="Optional expected subject[0] bundle SHA-256 digest")
     parser.add_argument("--expected-commit", help="Optional expected 40-char Git commit SHA")
+    parser.add_argument("--expected-artifact-sha256", help="Optional expected bound package/container SHA-256")
+    parser.add_argument("--expected-artifact-sha512", help="Optional expected bound npm/tarball SHA-512")
     parser.add_argument("--allow-failed-audit", action="store_true", help="Do not fail on audit_passed=false")
     parser.add_argument("--stdlib-only", action="store_true", help="Force pure-stdlib P-256 verification")
     args = parser.parse_args(argv)
@@ -316,6 +358,9 @@ def main(argv: list[str] | None = None) -> int:
         revocations,
         expected_sha256=args.expected_sha256,
         expected_commit=args.expected_commit,
+        expected_artifact_sha256=args.expected_artifact_sha256,
+        expected_artifact_sha512=args.expected_artifact_sha512,
+        max_revocation_age_hours=args.max_revocation_age_hours,
         allow_missing_revocations=args.allow_missing_revocations,
         allow_failed_audit=args.allow_failed_audit,
         force_stdlib=args.stdlib_only,

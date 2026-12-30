@@ -1,12 +1,12 @@
 {
   "schema": "ouroboros.revocations.v1",
-  "generated_at": 1798658741,
+  "generated_at": 1798664401,
   "revocation_count": 1,
   "revocations_sha256": "0x072e3941642ea64aaaaa0ed4e788a3767a7a51d1832f07bb1cbc44fdd52b6c2c",
   "signing_alg": "ES256",
   "signing_kid": "ouroboros-p256-v1",
   "jwks_url": "https://ouroboros-sentinel.dev/.well-known/jwks.json",
-  "signature_b64u": "kL61DLZgo59tZN1b2DcRni-9SJXzlfIr3WT0eYdcy4tmOimrI2BUPc_fgD-6tmfR7cqzh_-QYaDzql1nhqBwxw",
+  "signature_b64u": "ShiTQAtz9rSalYR2arXK8xGanu9lFOUMpTQXADHqnKzTEOFdRaYX1ixds7pDgXz8xJMUM4DQfGmX7EVnvt3ihg",
   "entries": [
     {
       "nonce": 317,

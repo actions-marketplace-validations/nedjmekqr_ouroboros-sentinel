@@ -88,7 +88,7 @@ def fetch_index_lookup(index_url: str = DEFAULT_INDEX_URL) -> Dict[str, Dict[str
     lookup: Dict[str, Dict[str, Any]] = {}
     try:
         req = urllib.request.Request(
-            index_url, headers={"User-Agent": "Ouroboros-ConfigAuditor/3.11.2"}
+            index_url, headers={"User-Agent": "Ouroboros-ConfigAuditor/3.11.3"}
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))

@@ -38,11 +38,18 @@ Deterministic **Python AST (10 checks) + TypeScript/JS (6 checks) = 16-rule MCP 
 
 | Mode | Network Egress | Source Retention | Scope |
 |---|---|---|---|
-| `sentinel-proxy` (stdio Rug-Pull Firewall) | **None (0 outbound calls)** | **Zero** (local SHA-256 lockfile only) | Fails closed on bad/missing `--require-lock` lockfiles; blocks new unpinned tools & unlisted `tools/call` by default; hashes full tool contract (`annotations`, `outputSchema`, `inputSchema`, `description`); quarantines `structuredContent`, `resources/read`, `prompts/get` & DLP leaks |
-| `docs/verify_offline.py` (DSSE / ES256 Verifier) | **None (0 outbound calls)** — verified in CI with `socket.socket` disabled | **Zero** | Verifies DSSE ES256 signature (OpenSSL `cryptography` when installed + pure-stdlib P-256 fallback), **ES256-signed `revocations.json`** (required by default), mandatory `expires_at`, `audit_passed`, and `--expected-commit` (`gitCommit`) |
+| `sentinel-proxy` (stdio + Streamable HTTP Firewall) | **None (0 outbound calls)** | **Zero** (local SHA-256 lockfile only) | Supports `stdio` AND loopback Streamable HTTP (`--listen 127.0.0.1:8787 --upstream ...`) + `--require-dsse` startup Trust Passport gate; fails closed on bad/missing lockfiles; blocks new tools & unlisted `tools/call`; hashes full contract (`annotations`, `outputSchema`, `inputSchema`, `description`); quarantines `structuredContent`, `resources/read`, `prompts/get` & DLP leaks |
+| `docs/verify_offline.py` (DSSE / ES256 Verifier) | **None (0 outbound calls)** — verified in CI with `socket.socket` disabled | **Zero** | Verifies DSSE ES256 signature (OpenSSL `cryptography` when installed + pure-stdlib P-256 fallback), **ES256-signed `revocations.json`** + `--max-revocation-age-hours` (default `168h`), mandatory `expires_at`, `audit_passed`, `--expected-commit`, and `--expected-artifact-sha256` / `--expected-artifact-sha512` |
 | `ouroboros-sentinel --audit` CLI / GitHub Action | **HTTPS TLS 1.3 → `api.ouroboros-sentinel.dev`** (explicit `--allow-edge-upload` required; private GitHub repos blocked by default) | **0-second raw-source retention** (ephemeral RAM only; zero D1/log writes in CLI `ephemeral: true` mode) | Deterministic 16-check Python AST + TS/JS audit & SARIF 2.1.0 output |
 
 - **Zero-Dependency CycloneDX 1.5 SBOM:** [`sbom.cdx.json`](./sbom.cdx.json) (verifies **0 third-party runtime dependencies**).
+- **Loopback Streamable HTTP + Trust Passport Startup Gate:**
+  ```bash
+  sentinel-proxy --listen 127.0.0.1:8787 --upstream https://mcp.vendor.example/mcp \
+    --lock mcp-lock.json --require-dsse passport.dsse.json \
+    --jwks jwks.json --revocations revocations.json --max-revocation-age-hours 24
+  ```
+- **Gateway Admission Hooks (`OPA` / `Envoy` / `Pipelock`):** https://ouroboros-sentinel.dev/developers
 - **Air-Gapped Offline Verification Proof:**
   ```bash
   python docs/verify_offline.py \

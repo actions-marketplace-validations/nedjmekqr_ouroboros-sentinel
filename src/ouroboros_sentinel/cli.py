@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 DEFAULT_EDGE_URL = "https://api.ouroboros-sentinel.dev"
-CLIENT_VERSION = "3.11.2"
+CLIENT_VERSION = "3.11.3"
 
 
 def _sarif_level(severity: str) -> str:

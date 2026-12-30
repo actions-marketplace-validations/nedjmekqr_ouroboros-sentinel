@@ -8,8 +8,8 @@
     "component": {
       "type": "application",
       "name": "ouroboros-sentinel",
-      "version": "3.11.2",
-      "purl": "pkg:pypi/ouroboros-sentinel@3.11.2",
+      "version": "3.11.3",
+      "purl": "pkg:pypi/ouroboros-sentinel@3.11.3",
       "description": "Zero-dependency official Ouroboros Sentinel MCP thin client, local stdio Rug-Pull Firewall (sentinel-proxy), air-gapped DSSE/ES256 verifier, and SARIF 2.1.0 GitHub Action.",
       "licenses": [
         {
@@ -37,7 +37,7 @@
   "components": [],
   "dependencies": [
     {
-      "ref": "pkg:pypi/ouroboros-sentinel@3.11.2",
+      "ref": "pkg:pypi/ouroboros-sentinel@3.11.3",
       "dependsOn": []
     }
   ]

@@ -22,7 +22,7 @@ jobs:
           python-version: "3.12"
       - name: Compile-check thin MCP client, proxy, config auditor, and offline verifier
         run: |
-          python -m py_compile src/ouroboros_sentinel/__init__.py src/ouroboros_sentinel/__main__.py src/ouroboros_sentinel/cli.py src/ouroboros_sentinel/proxy.py src/ouroboros_sentinel/config_auditor.py src/ouroboros_sentinel/mcp_server.py docs/verify_offline.py
+          python -m py_compile src/ouroboros_sentinel/__init__.py src/ouroboros_sentinel/__main__.py src/ouroboros_sentinel/cli.py src/ouroboros_sentinel/verifier.py src/ouroboros_sentinel/proxy.py src/ouroboros_sentinel/config_auditor.py src/ouroboros_sentinel/mcp_server.py docs/verify_offline.py
       - name: Verify MCP stdio tools/list handshake (10 tools + annotations)
         run: |
           PYTHONPATH=src python -c "
