@@ -1,0 +1,22 @@
+{
+  "schema": "ouroboros.revocations.v1",
+  "generated_at": 1798598950,
+  "revocation_count": 1,
+  "revocations_sha256": "0x072e3941642ea64aaaaa0ed4e788a3767a7a51d1832f07bb1cbc44fdd52b6c2c",
+  "signing_alg": "ES256",
+  "signing_kid": "ouroboros-p256-v1",
+  "jwks_url": "https://ouroboros-sentinel.dev/.well-known/jwks.json",
+  "signature_b64u": "5HUMoR8Zq0bAdF5RWHtyzCdaA_6ZMQpuJNSOkhw_mc8BsfcAZcQK9ulXGYo9TOIWXY6TvkQO63eYYkCUnk_75w",
+  "entries": [
+    {
+      "nonce": 317,
+      "repository": "github/github-mcp-server",
+      "reason_code": "UNSUPPORTED_LANGUAGE_GO",
+      "superseded_by_nonce": null,
+      "dispute_id": "integrity-2026-12-29-go-scope",
+      "notes": "Primary implementation language is Go. Ouroboros Sentinel static engine covers Python and TypeScript/JS only; prior passing record revoked to prevent false-pass misrepresentation.",
+      "revoked_at": 1798539000.0,
+      "revoked_by": "ouroboros-audit-integrity"
+    }
+  ]
+}

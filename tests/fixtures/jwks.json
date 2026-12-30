@@ -1,0 +1,13 @@
+{
+  "keys": [
+    {
+      "kty": "EC",
+      "crv": "P-256",
+      "alg": "ES256",
+      "use": "sig",
+      "kid": "ouroboros-p256-v1",
+      "x": "dpTxiRGQxYof56R_YerEDCDhk2mrmftgZxCpNRT50ZE",
+      "y": "tp2HtCMJ2k9lhm76Os4fF_CQtoIT4CH8JZ59rw6DEO4"
+    }
+  ]
+}

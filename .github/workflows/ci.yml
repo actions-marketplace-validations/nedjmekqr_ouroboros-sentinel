@@ -36,6 +36,8 @@ jobs:
           assert all('annotations' in t for t in tools), 'Missing MCP annotations'
           print('CI PASSED:', [t['name'] for t in tools])
           "
+      - name: Run air-gapped offline DSSE/ES256 verification suite (4 cases, sockets blocked)
+        run: python -m unittest discover -s tests -p "test_offline_verification.py" -v
 
   dogfood-marketplace-action:
     runs-on: ubuntu-latest

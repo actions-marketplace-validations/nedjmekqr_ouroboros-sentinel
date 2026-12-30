@@ -13,6 +13,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      attestations: write
     environment:
       name: pypi
       url: https://pypi.org/p/ouroboros-sentinel
@@ -31,6 +32,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip build
           python -m build
+
+      - name: Generate SLSA Build Provenance Attestation
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'dist/*'
 
       - name: Publish to PyPI via Trusted Publishing (OIDC)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

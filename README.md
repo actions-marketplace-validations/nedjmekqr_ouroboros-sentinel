@@ -34,6 +34,28 @@ Deterministic **Python AST (10 checks) + TypeScript/JS (6 checks) = 16-rule MCP 
 
 ---
 
+---
+
+## Zero-Ambiguity Data-Flow, Air-Gapped Verification & SBOM
+
+| Mode | Network Egress | Source Retention | Scope |
+|---|---|---|---|
+| `sentinel-proxy` (stdio Rug-Pull Firewall) | **None (0 outbound calls)** | **Zero** (local SHA-256 lockfile only) | Post-install `tools/list` schema drift & local credential redaction |
+| `docs/verify_offline.py` (DSSE / ES256 Verifier) | **None (0 outbound calls)** — verified in CI with `socket.socket` disabled | **Zero** | Offline cryptographic check of DSSE signature, 30d expiry & signed revocations (`0` VALID, `2` TAMPERED, `3` EXPIRED, `4` REVOKED) |
+| `ouroboros-sentinel` CLI / GitHub Action (Edge Oracle) | **HTTPS TLS 1.3 → `api.ouroboros-sentinel.dev`** | **Zero raw source stored** (ephemeral in-memory AST; D1 stores hashes/counts/signed metadata only) | Deterministic 16-check Python AST + TS/JS audit & ES256 attestation |
+
+- **Zero-Dependency CycloneDX 1.5 SBOM:** [`sbom.cdx.json`](./sbom.cdx.json) (verifies **0 third-party runtime dependencies**).
+- **Air-Gapped Offline Verification Proof:**
+  ```bash
+  python docs/verify_offline.py \
+    --bundle tests/fixtures/tavily_dsse.json \
+    --jwks tests/fixtures/jwks.json \
+    --revocations tests/fixtures/revocations.json
+  ```
+- **Immutable Full-SHA GitHub Action Pinning:** Always pin the full 40-character release commit SHA (stronger than mutable tags; never `@main`).
+
+---
+
 ## 16 Deterministic Security Checks (10 Python AST + 6 TypeScript/JS)
 
 | Check Class | Languages | Severity | Detection Scope |
