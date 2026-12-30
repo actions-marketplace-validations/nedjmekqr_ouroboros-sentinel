@@ -3,6 +3,8 @@
 [![Ouroboros Sentinel](https://ouroboros-sentinel.dev/badge/nedjmekqr/ouroboros-sentinel.svg)](https://ouroboros-sentinel.dev/trust/nedjmekqr/ouroboros-sentinel)
 [![PyPI](https://img.shields.io/pypi/v/ouroboros-sentinel?color=111110&label=PyPI)](https://pypi.org/project/ouroboros-sentinel/)
 [![License](https://img.shields.io/badge/License-Proprietary_%E2%80%94_All_Rights_Reserved-111110)](./LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nedjmekqr/ouroboros-sentinel/badge)](https://scorecard.dev/viewer/?uri=github.com/nedjmekqr/ouroboros-sentinel)
+[![CodeQL](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/codeql.yml/badge.svg)](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/codeql.yml)
 [![Thin Client CI](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/ci.yml)
 [![Public Benchmark CI](https://github.com/ouroboros-sentinel/mcp-security-bench/actions/workflows/benchmark.yml/badge.svg)](https://github.com/ouroboros-sentinel/mcp-security-bench)
 [![GitHub Marketplace](https://img.shields.io/badge/GitHub_Marketplace-SARIF_Action-0E8A5F)](https://github.com/marketplace/actions/ouroboros-sentinel-security-audit)
