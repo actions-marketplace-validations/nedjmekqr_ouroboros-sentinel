@@ -1,15 +1,15 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:5e1d8c20-9a4e-4b3a-8c2f-311100000001",
+  "serialNumber": "urn:uuid:5e1d8c20-9a4e-4b3a-8c2f-311200000001",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-30T02:50:00Z",
+    "timestamp": "2026-12-30T19:30:00Z",
     "component": {
       "type": "application",
       "name": "ouroboros-sentinel",
-      "version": "3.11.1",
-      "purl": "pkg:pypi/ouroboros-sentinel@3.11.1",
+      "version": "3.11.2",
+      "purl": "pkg:pypi/ouroboros-sentinel@3.11.2",
       "description": "Zero-dependency official Ouroboros Sentinel MCP thin client, local stdio Rug-Pull Firewall (sentinel-proxy), air-gapped DSSE/ES256 verifier, and SARIF 2.1.0 GitHub Action.",
       "licenses": [
         {
@@ -37,7 +37,7 @@
   "components": [],
   "dependencies": [
     {
-      "ref": "pkg:pypi/ouroboros-sentinel@3.11.1",
+      "ref": "pkg:pypi/ouroboros-sentinel@3.11.2",
       "dependsOn": []
     }
   ]

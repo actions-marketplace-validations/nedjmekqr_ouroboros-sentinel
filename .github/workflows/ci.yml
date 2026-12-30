@@ -20,9 +20,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Compile-check thin MCP client and CLI
+      - name: Compile-check thin MCP client, proxy, config auditor, and offline verifier
         run: |
-          python -m py_compile src/ouroboros_sentinel/__init__.py src/ouroboros_sentinel/__main__.py src/ouroboros_sentinel/cli.py src/ouroboros_sentinel/mcp_server.py
+          python -m py_compile src/ouroboros_sentinel/__init__.py src/ouroboros_sentinel/__main__.py src/ouroboros_sentinel/cli.py src/ouroboros_sentinel/proxy.py src/ouroboros_sentinel/config_auditor.py src/ouroboros_sentinel/mcp_server.py docs/verify_offline.py
       - name: Verify MCP stdio tools/list handshake (10 tools + annotations)
         run: |
           PYTHONPATH=src python -c "
@@ -36,8 +36,8 @@ jobs:
           assert all('annotations' in t for t in tools), 'Missing MCP annotations'
           print('CI PASSED:', [t['name'] for t in tools])
           "
-      - name: Run air-gapped offline DSSE/ES256 verification suite (4 cases, sockets blocked)
-        run: python -m unittest discover -s tests -p "test_offline_verification.py" -v
+      - name: Run adversarial proxy & air-gapped offline DSSE verification suites
+        run: python -m unittest discover -s tests -p "test_*.py" -v
 
   dogfood-marketplace-action:
     runs-on: ubuntu-latest
@@ -55,6 +55,7 @@ jobs:
           format: sarif
           sarif_file: ouroboros-sentinel.sarif
           fail_on_findings: 'true'
+          allow_private_edge_upload: 'false'
       - name: Upload SARIF to GitHub Code Scanning
         if: always()
         uses: github/codeql-action/upload-sarif@85fbd84f16fa50e45d9220231f4d97196476e3bf # codeql-bundle-v2.27.7

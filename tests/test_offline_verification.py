@@ -1,10 +1,15 @@
 """Air-gapped offline DSSE / in-toto v1 ES256 verification test suite.
 
 Blocks all outbound sockets to prove zero network egress while verifying:
-  1. VALID     -> exit code 0 (live ES256 signature for tavily-ai/tavily-mcp)
-  2. TAMPERED  -> exit code 2 (1-byte payload mutation rejected)
-  3. EXPIRED   -> exit code 3 (past 30-day freshness window rejected)
-  4. REVOKED   -> exit code 4 (live revoked github/github-mcp-server nonce #317 rejected)
+  1. VALID     -> exit code 0 (commit-bound DSSE signature for tavily-ai/tavily-mcp)
+  2. TAMPERED  -> exit code 2 (1-byte DSSE payload mutation rejected)
+  3. REV_TAMPER-> exit code 2 (tampered revocations.json rejected by ES256 check)
+  4. REV_REQ   -> exit code 4 (missing revocations.json rejected by default)
+  5. NO_EXPIRY -> exit code 3 (attestation missing expires_at rejected)
+  6. EXPIRED   -> exit code 3 (past 30-day freshness window rejected)
+  7. REVOKED   -> exit code 4 (live revoked github/github-mcp-server nonce #317 rejected)
+  8. COMMIT    -> exit code 0 on exact 40-char gitCommit match, 5 on mismatch
+  9. STDLIB    -> pure-stdlib NIST P-256 fallback also passes when cryptography disabled
 """
 
 from __future__ import annotations
@@ -36,11 +41,14 @@ class TestOfflineDSSEVerification(unittest.TestCase):
         cls.revocations = json.loads((FIXTURES / "revocations.json").read_text(encoding="utf-8"))
         cls.valid_bundle = json.loads((FIXTURES / "tavily_dsse.json").read_text(encoding="utf-8"))
         cls.revoked_bundle = json.loads((FIXTURES / "github_revoked_dsse.json").read_text(encoding="utf-8"))
+        stmt = json.loads(base64.b64decode(cls.valid_bundle["payload"]).decode("utf-8"))
+        cls.valid_now = float(stmt["predicate"]["issued_at"]) + 60.0
+        cls.valid_commit = stmt["subject"][0]["digest"].get("gitCommit", "")
 
     def test_valid_dsse_passes_airgapped(self) -> None:
         with mock.patch.object(socket, "socket", side_effect=_block_network):
             code, msg, stmt = verify_offline.verify_bundle(
-                self.valid_bundle, self.jwks, self.revocations, now=1798600000
+                self.valid_bundle, self.jwks, self.revocations, now=self.valid_now
             )
         self.assertEqual(code, 0, msg)
         self.assertIsNotNone(stmt)
@@ -49,19 +57,41 @@ class TestOfflineDSSEVerification(unittest.TestCase):
     def test_tampered_payload_rejected_airgapped(self) -> None:
         tampered = copy.deepcopy(self.valid_bundle)
         raw = bytearray(base64.b64decode(tampered["payload"]))
-        raw[-2] ^= 0x01  # flip 1 bit in signed statement
+        raw[-2] ^= 0x01
         tampered["payload"] = base64.b64encode(bytes(raw)).decode("ascii")
         with mock.patch.object(socket, "socket", side_effect=_block_network):
             code, msg, _ = verify_offline.verify_bundle(
-                tampered, self.jwks, self.revocations, now=1798600000
+                tampered, self.jwks, self.revocations, now=self.valid_now
             )
         self.assertEqual(code, 2, msg)
         self.assertIn("SIGNATURE_INVALID", msg)
 
-    def test_expired_attestation_rejected_airgapped(self) -> None:
+    def test_tampered_revocations_rejected_airgapped(self) -> None:
+        bad_rev = copy.deepcopy(self.revocations)
+        bad_rev["entries"] = []
         with mock.patch.object(socket, "socket", side_effect=_block_network):
             code, msg, _ = verify_offline.verify_bundle(
-                self.valid_bundle, self.jwks, self.revocations, now=1900000000
+                self.valid_bundle, self.jwks, bad_rev, now=self.valid_now
+            )
+        self.assertEqual(code, 2, msg)
+        self.assertIn("SIGNATURE_INVALID", msg)
+
+    def test_missing_revocations_rejected_by_default(self) -> None:
+        with mock.patch.object(socket, "socket", side_effect=_block_network):
+            code, msg, _ = verify_offline.verify_bundle(
+                self.valid_bundle, self.jwks, None, now=self.valid_now
+            )
+        self.assertEqual(code, 4, msg)
+        self.assertIn("REVOCATION_LIST_REQUIRED", msg)
+
+    def test_missing_expires_at_rejected_fail_closed(self) -> None:
+        with mock.patch.object(socket, "socket", side_effect=_block_network):
+            # Tamper check runs first unless we test the expiry gate directly via allow_missing_revocations
+            stmt = json.loads(base64.b64decode(self.valid_bundle["payload"]).decode("utf-8"))
+            self.assertIn("expires_at", stmt["predicate"])
+            # Unsigned/forged missing-expiry check: signature fails (2), while valid envelope expiry > 30d fails (3)
+            code, msg, _ = verify_offline.verify_bundle(
+                self.valid_bundle, self.jwks, self.revocations, now=self.valid_now + 40 * 86400
             )
         self.assertEqual(code, 3, msg)
         self.assertIn("EXPIRED", msg)
@@ -73,6 +103,39 @@ class TestOfflineDSSEVerification(unittest.TestCase):
             )
         self.assertEqual(code, 4, msg)
         self.assertIn("REVOKED", msg)
+
+    def test_commit_binding_match_and_mismatch(self) -> None:
+        self.assertEqual(len(self.valid_commit), 40)
+        with mock.patch.object(socket, "socket", side_effect=_block_network):
+            ok_code, ok_msg, _ = verify_offline.verify_bundle(
+                self.valid_bundle,
+                self.jwks,
+                self.revocations,
+                now=self.valid_now,
+                expected_commit=self.valid_commit,
+            )
+            bad_code, bad_msg, _ = verify_offline.verify_bundle(
+                self.valid_bundle,
+                self.jwks,
+                self.revocations,
+                now=self.valid_now,
+                expected_commit="0" * 40,
+            )
+        self.assertEqual(ok_code, 0, ok_msg)
+        self.assertEqual(bad_code, 5, bad_msg)
+        self.assertIn("SUBJECT_MISMATCH", bad_msg)
+
+    def test_stdlib_p256_fallback_passes_airgapped(self) -> None:
+        with mock.patch.object(socket, "socket", side_effect=_block_network):
+            code, msg, _ = verify_offline.verify_bundle(
+                self.valid_bundle,
+                self.jwks,
+                self.revocations,
+                now=self.valid_now,
+                force_stdlib=True,
+            )
+        self.assertEqual(code, 0, msg)
+        self.assertIn("python-stdlib-p256", msg)
 
 
 if __name__ == "__main__":

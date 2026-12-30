@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """Air-gapped, zero-dependency DSSE / in-toto v1 ES256 verifier for Ouroboros Sentinel.
 
-Verifies an Ouroboros Sentinel Trust Passport 100% offline using only the Python
-standard library (NIST P-256 ECDSA + SHA-256):
+Verifies an Ouroboros Sentinel Trust Passport 100% offline:
   1. DSSE Pre-Authentication Encoding (PAE) & ES256 signature against local JWKS
-  2. Certificate freshness window (now <= expires_at)
-  3. Nonce & repository check against local ES256-signed revocations.json
-  4. Optional expected artifact SHA-256 match against subject[0].digest.sha256
+     (uses `cryptography` OpenSSL ECDSA P-256 when installed, with pure-stdlib
+     NIST P-256 fallback).
+  2. ES256 signature & SHA-256 integrity of local `revocations.json` (required by default).
+  3. Mandatory certificate freshness window (`expires_at` required, `now <= expires_at`).
+  4. Audit verdict (`audit_passed is True`) and revocation status.
+  5. Optional subject SHA-256 and 40-char `gitCommit` binding checks.
 
 Exit codes:
   0  VALID
-  2  SIGNATURE_INVALID (tampered payload, unknown keyid, or malformed envelope)
-  3  EXPIRED
-  4  REVOKED
-  5  SUBJECT_MISMATCH
+  2  SIGNATURE_INVALID (tampered DSSE/revocations, unknown keyid, or malformed envelope)
+  3  EXPIRED (missing or past `expires_at`)
+  4  REVOKED (or missing required `revocations.json`)
+  5  SUBJECT_MISMATCH (`--expected-sha256` or `--expected-commit` mismatch)
+  6  AUDIT_FAILED (`audit_passed` is false)
 """
 
 from __future__ import annotations
@@ -22,14 +25,24 @@ import argparse
 import base64
 import hashlib
 import json
+import re
 import sys
 import time
 from pathlib import Path
 from typing import Any
 
+try:
+    from cryptography.hazmat.primitives import hashes as _crypto_hashes
+    from cryptography.hazmat.primitives.asymmetric import ec as _crypto_ec
+    from cryptography.hazmat.primitives.asymmetric import utils as _crypto_utils
+    _HAS_CRYPTOGRAPHY = True
+except Exception:
+    _HAS_CRYPTOGRAPHY = False
+
 # NIST P-256 (secp256r1) curve parameters
 _P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
 _A = _P - 3
+_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
 _N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 _GX = 0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296
 _GY = 0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5
@@ -71,7 +84,7 @@ def _point_mul(k: int, pt: tuple[int, int]) -> tuple[int, int] | None:
     return res
 
 
-def verify_es256(message: bytes, raw_sig_64: bytes, jwk: dict[str, Any]) -> bool:
+def _verify_es256_stdlib(message: bytes, raw_sig_64: bytes, jwk: dict[str, Any]) -> bool:
     if len(raw_sig_64) != 64:
         return False
     r = int.from_bytes(raw_sig_64[:32], "big")
@@ -80,6 +93,10 @@ def verify_es256(message: bytes, raw_sig_64: bytes, jwk: dict[str, Any]) -> bool
         return False
     qx = int.from_bytes(_b64u_decode(jwk["x"]), "big")
     qy = int.from_bytes(_b64u_decode(jwk["y"]), "big")
+    if not (0 <= qx < _P and 0 <= qy < _P):
+        return False
+    if (qy * qy - (qx * qx * qx + _A * qx + _B)) % _P != 0:
+        return False
     z = int.from_bytes(hashlib.sha256(message).digest(), "big")
     w = pow(s, -1, _N)
     u1 = (z * w) % _N
@@ -88,6 +105,37 @@ def verify_es256(message: bytes, raw_sig_64: bytes, jwk: dict[str, Any]) -> bool
     if pt is None:
         return False
     return (pt[0] % _N) == r
+
+
+def _verify_es256_cryptography(message: bytes, raw_sig_64: bytes, jwk: dict[str, Any]) -> bool:
+    if len(raw_sig_64) != 64:
+        return False
+    r = int.from_bytes(raw_sig_64[:32], "big")
+    s = int.from_bytes(raw_sig_64[32:], "big")
+    qx = int.from_bytes(_b64u_decode(jwk["x"]), "big")
+    qy = int.from_bytes(_b64u_decode(jwk["y"]), "big")
+    pub = _crypto_ec.EllipticCurvePublicNumbers(qx, qy, _crypto_ec.SECP256R1()).public_key()
+    der = _crypto_utils.encode_dss_signature(r, s)
+    try:
+        pub.verify(der, message, _crypto_ec.ECDSA(_crypto_hashes.SHA256()))
+        return True
+    except Exception:
+        return False
+
+
+def verify_es256(
+    message: bytes,
+    raw_sig_64: bytes,
+    jwk: dict[str, Any],
+    *,
+    force_stdlib: bool = False,
+) -> bool:
+    if _HAS_CRYPTOGRAPHY and not force_stdlib:
+        try:
+            return _verify_es256_cryptography(message, raw_sig_64, jwk)
+        except Exception:
+            return False
+    return _verify_es256_stdlib(message, raw_sig_64, jwk)
 
 
 def dsse_pae(payload_type: str, payload_bytes: bytes) -> bytes:
@@ -104,6 +152,48 @@ def dsse_pae(payload_type: str, payload_bytes: bytes) -> bytes:
     )
 
 
+def verify_revocations_manifest(
+    revocations: dict[str, Any],
+    jwks: dict[str, Any],
+    *,
+    force_stdlib: bool = False,
+) -> tuple[bool, str]:
+    """Verify the ES256 signature and SHA-256 digest of revocations.json."""
+    if not isinstance(revocations, dict) or revocations.get("schema") != "ouroboros.revocations.v1":
+        return False, "SIGNATURE_INVALID: invalid revocations.json schema"
+    entries = revocations.get("entries")
+    if not isinstance(entries, list):
+        return False, "SIGNATURE_INVALID: revocations.json entries must be a list"
+    if revocations.get("revocation_count") != len(entries):
+        return False, "SIGNATURE_INVALID: revocations.json revocation_count mismatch"
+
+    canon_entries = json.dumps(entries, sort_keys=True, separators=(",", ":"))
+    expected_sha = "0x" + hashlib.sha256(canon_entries.encode("utf-8")).hexdigest()
+    if revocations.get("revocations_sha256") != expected_sha:
+        return False, "SIGNATURE_INVALID: revocations.json SHA-256 integrity mismatch"
+
+    gen_at = revocations.get("generated_at")
+    if isinstance(gen_at, bool) or not isinstance(gen_at, int):
+        return False, "SIGNATURE_INVALID: revocations.json missing integer generated_at"
+
+    kid = revocations.get("signing_kid")
+    sig_b64u = revocations.get("signature_b64u")
+    keys_by_kid = {k.get("kid"): k for k in jwks.get("keys", []) if isinstance(k, dict)}
+    jwk = keys_by_kid.get(kid)
+    if not jwk or not isinstance(sig_b64u, str) or not sig_b64u:
+        return False, "SIGNATURE_INVALID: revocations.json unknown signing_kid or missing signature"
+
+    try:
+        raw_sig = _b64u_decode(sig_b64u)
+    except Exception:
+        return False, "SIGNATURE_INVALID: malformed revocations.json signature encoding"
+
+    signed_msg = f"revocations:{gen_at}:{expected_sha}".encode("utf-8")
+    if not verify_es256(signed_msg, raw_sig, jwk, force_stdlib=force_stdlib):
+        return False, "SIGNATURE_INVALID: revocations.json ES256 signature verification failed"
+    return True, "OK"
+
+
 def verify_bundle(
     bundle: dict[str, Any],
     jwks: dict[str, Any],
@@ -111,6 +201,10 @@ def verify_bundle(
     *,
     now: float | None = None,
     expected_sha256: str | None = None,
+    expected_commit: str | None = None,
+    allow_missing_revocations: bool = False,
+    allow_failed_audit: bool = False,
+    force_stdlib: bool = False,
 ) -> tuple[int, str, dict[str, Any] | None]:
     now_ts = time.time() if now is None else float(now)
     keys_by_kid = {k.get("kid"): k for k in jwks.get("keys", []) if isinstance(k, dict)}
@@ -138,51 +232,94 @@ def verify_bundle(
             raw_sig = base64.b64decode(entry["sig"])
         except Exception:
             continue
-        if verify_es256(pae, raw_sig, jwk):
+        if verify_es256(pae, raw_sig, jwk, force_stdlib=force_stdlib):
             sig_ok = True
             break
 
     if not sig_ok:
         return (2, "SIGNATURE_INVALID: DSSE ES256 signature verification failed", None)
 
+    if revocations is None:
+        if not allow_missing_revocations:
+            return (4, "REVOCATION_LIST_REQUIRED: pass revocations.json (or --allow-missing-revocations)", statement)
+    else:
+        rev_ok, rev_err = verify_revocations_manifest(revocations, jwks, force_stdlib=force_stdlib)
+        if not rev_ok:
+            return (2, rev_err, None)
+
     predicate = statement.get("predicate") or {}
     expires_at = predicate.get("expires_at")
-    if expires_at is not None and now_ts > float(expires_at):
+    if isinstance(expires_at, bool) or not isinstance(expires_at, (int, float)):
+        return (3, "EXPIRED: attestation missing required expires_at timestamp", statement)
+    if now_ts > float(expires_at):
         return (3, f"EXPIRED: attestation expired at {expires_at} (now={int(now_ts)})", statement)
 
     nonce = predicate.get("nonce")
     if predicate.get("revoked") is True:
         return (4, f"REVOKED: attestation nonce #{nonce} is marked revoked", statement)
 
-    if revocations:
-        rev_entries = revocations.get("entries") or []
-        for rev in rev_entries:
+    if revocations is not None:
+        for rev in revocations.get("entries") or []:
             if nonce is not None and rev.get("nonce") == nonce:
                 reason = rev.get("reason_code", "REVOKED")
                 return (4, f"REVOKED: nonce #{nonce} listed in revocations.json ({reason})", statement)
 
-    if expected_sha256:
-        subjects = statement.get("subject") or []
-        actual = (subjects[0].get("digest") or {}).get("sha256") if subjects else None
-        if actual != expected_sha256:
-            return (5, f"SUBJECT_MISMATCH: expected {expected_sha256}, got {actual}", statement)
+    if not allow_failed_audit and predicate.get("audit_passed") is not True:
+        return (6, f"AUDIT_FAILED: attestation nonce #{nonce} has audit_passed={predicate.get('audit_passed')}", statement)
 
-    return (0, f"VALID: {predicate.get('repository')} nonce #{nonce} verified offline", statement)
+    subjects = statement.get("subject") or []
+    subj_digest = (subjects[0].get("digest") or {}) if subjects else {}
+
+    if expected_sha256:
+        want_sha = expected_sha256.strip().lower().removeprefix("0x")
+        actual_sha = str(subj_digest.get("sha256") or "").strip().lower().removeprefix("0x")
+        if actual_sha != want_sha:
+            return (5, f"SUBJECT_MISMATCH: expected sha256 {want_sha}, got {actual_sha}", statement)
+
+    if expected_commit:
+        want_c = expected_commit.strip().lower()
+        actual_c = str(subj_digest.get("gitCommit") or predicate.get("git_commit") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{40}", actual_c) or actual_c != want_c:
+            return (5, f"SUBJECT_MISMATCH: expected commit {want_c}, got {actual_c or 'none'}", statement)
+
+    backend = "cryptography-openssl" if (_HAS_CRYPTOGRAPHY and not force_stdlib) else "python-stdlib-p256"
+    return (0, f"VALID ({backend}): {predicate.get('repository')} nonce #{nonce} verified offline", statement)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify Ouroboros Sentinel DSSE/in-toto v1 attestation offline.")
     parser.add_argument("--bundle", required=True, help="Path to local DSSE JSON envelope")
     parser.add_argument("--jwks", required=True, help="Path to local JWKS JSON file")
-    parser.add_argument("--revocations", help="Optional path to local revocations.json")
+    parser.add_argument("--revocations", help="Path to local ES256-signed revocations.json (required by default)")
+    parser.add_argument(
+        "--allow-missing-revocations",
+        action="store_true",
+        help="Allow offline verification without revocations.json (unsafe if stale list)",
+    )
     parser.add_argument("--expected-sha256", help="Optional expected subject SHA-256 digest")
+    parser.add_argument("--expected-commit", help="Optional expected 40-char Git commit SHA")
+    parser.add_argument("--allow-failed-audit", action="store_true", help="Do not fail on audit_passed=false")
+    parser.add_argument("--stdlib-only", action="store_true", help="Force pure-stdlib P-256 verification")
     args = parser.parse_args(argv)
+
+    if not args.revocations and not args.allow_missing_revocations:
+        print("REVOCATION_LIST_REQUIRED: pass --revocations <path> (or --allow-missing-revocations)")
+        return 4
 
     bundle = json.loads(Path(args.bundle).read_text(encoding="utf-8"))
     jwks = json.loads(Path(args.jwks).read_text(encoding="utf-8"))
     revocations = json.loads(Path(args.revocations).read_text(encoding="utf-8")) if args.revocations else None
 
-    code, msg, _ = verify_bundle(bundle, jwks, revocations, expected_sha256=args.expected_sha256)
+    code, msg, _ = verify_bundle(
+        bundle,
+        jwks,
+        revocations,
+        expected_sha256=args.expected_sha256,
+        expected_commit=args.expected_commit,
+        allow_missing_revocations=args.allow_missing_revocations,
+        allow_failed_audit=args.allow_failed_audit,
+        force_stdlib=args.stdlib_only,
+    )
     print(msg)
     return code
 

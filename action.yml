@@ -21,16 +21,27 @@ inputs:
     description: "Fail the workflow step when HIGH/CRITICAL findings are detected (true/false)"
     required: false
     default: "true"
+  allow_private_edge_upload:
+    description: "Explicitly allow TLS 1.3 upload of private repository code to api.ouroboros-sentinel.dev (0s retention; requires DPA)"
+    required: false
+    default: "false"
 
 runs:
   using: "composite"
   steps:
     - name: Run Ouroboros Sentinel AST/CWE Audit
       shell: bash
+      env:
+        OUROBOROS_ALLOW_EDGE_UPLOAD: ${{ inputs.allow_private_edge_upload }}
       run: |
+        if [ "${{ github.event.repository.private }}" = "true" ] && [ "${{ inputs.allow_private_edge_upload }}" != "true" ]; then
+          echo "::error::Private repository detected. Ouroboros Sentinel transmits target files over TLS 1.3 to api.ouroboros-sentinel.dev (0s raw-source retention). Set allow_private_edge_upload: 'true' only if covered by an Enterprise Pilot DPA."
+          exit 2
+        fi
         set +e
         PYTHONPATH="${{ github.action_path }}/src" python3 -m ouroboros_sentinel \
           --audit "${{ inputs.target }}" \
+          --allow-edge-upload \
           --format "${{ inputs.format }}" \
           --output "${{ inputs.sarif_file }}"
         EXIT_CODE=$?

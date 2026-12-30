@@ -11,13 +11,12 @@ or Claude Code (`.mcp.json`) configurations for:
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import re
 import urllib.request
 from typing import Any, Dict, List, Optional
 
-DEFAULT_INDEX_URL = "https://sentinel.ouroboros-sentinel.workers.dev/api/v1/index"
+DEFAULT_INDEX_URL = "https://api.ouroboros-sentinel.dev/api/v1/index"
 
 SECRET_PATTERNS = (
     re.compile(r"sk-proj-[A-Za-z0-9_-]{16,}"),
@@ -89,7 +88,7 @@ def fetch_index_lookup(index_url: str = DEFAULT_INDEX_URL) -> Dict[str, Dict[str
     lookup: Dict[str, Dict[str, Any]] = {}
     try:
         req = urllib.request.Request(
-            index_url, headers={"User-Agent": "Ouroboros-ConfigAuditor/3.8.0"}
+            index_url, headers={"User-Agent": "Ouroboros-ConfigAuditor/3.11.2"}
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
@@ -132,7 +131,6 @@ def audit_mcp_config_dict(
 
         srv_findings: List[Dict[str, Any]] = []
 
-        # 1. CWE-798: Hardcoded secrets in env block
         for k, v in env.items():
             val = str(v or "").strip()
             if not val or val.startswith("${") or val.startswith("$"):
@@ -147,7 +145,6 @@ def audit_mcp_config_dict(
                     }
                 )
 
-        # 2. CWE-78: Inline shell wrapper invocation
         cmd_base = Path(cmd).name.lower() if cmd else ""
         if cmd_base in SHELL_COMMANDS and any(a in ("-c", "/c", "-Command") for a in args):
             srv_findings.append(
@@ -159,9 +156,8 @@ def audit_mcp_config_dict(
                 }
             )
 
-        # 3. Runtime Rug-Pull Firewall check
         joined = " ".join([cmd, *args]).lower()
-        is_proxied = "ouroboros_sentinel" in joined and "proxy" in joined
+        is_proxied = ("ouroboros_sentinel" in joined and "proxy" in joined) or ("sentinel-proxy" in joined)
         is_remote = bool(url)
         if cmd and not is_proxied and not is_remote:
             srv_findings.append(
@@ -171,12 +167,11 @@ def audit_mcp_config_dict(
                     "severity": "MEDIUM",
                     "message": (
                         f"Stdio MCP server '{name}' is not pinned against post-install rug-pulls. "
-                        f"Wrap with: python -m ouroboros_sentinel proxy --lock mcp-lock.json -- {cmd} {' '.join(args)}".strip()
+                        f"Wrap with: sentinel-proxy --lock mcp-lock.json -- {cmd} {' '.join(args)}".strip()
                     ),
                 }
             )
 
-        # 4. Cross-check against live Ouroboros MCP Security Index
         matched_index = None
         search_tokens = [name.lower()] + [
             a.lower().lstrip("@") for a in args if a and not a.startswith("-")
@@ -223,7 +218,6 @@ def audit_mcp_config_dict(
             }
         )
 
-    # Cross-Server "Lethal Trifecta" detection across unproxied servers
     unproxied = [s for s in server_reports if not s["sentinel_proxy_protected"]]
     priv_srvs = [s["name"] for s in unproxied if "PRIVATE_DATA" in s["trifecta_capabilities"]]
     untr_srvs = [s["name"] for s in unproxied if "UNTRUSTED_INPUT" in s["trifecta_capabilities"]]
@@ -238,7 +232,7 @@ def audit_mcp_config_dict(
                 "message": (
                     "Cross-Server Lethal Trifecta detected across unproxied MCP servers: "
                     f"PRIVATE_DATA={priv_srvs}, UNTRUSTED_INPUT={untr_srvs}, EXTERNAL_EGRESS={egr_srvs}. "
-                    "Wrap stdio servers with `python -m ouroboros_sentinel proxy --lock mcp-lock.json -- <cmd>` "
+                    "Wrap stdio servers with `sentinel-proxy --lock mcp-lock.json -- <cmd>` "
                     "to enforce bidirectional Runtime DLP and indirect prompt-injection quarantine."
                 ),
             }

@@ -34,15 +34,13 @@ Deterministic **Python AST (10 checks) + TypeScript/JS (6 checks) = 16-rule MCP 
 
 ---
 
----
-
 ## Zero-Ambiguity Data-Flow, Air-Gapped Verification & SBOM
 
 | Mode | Network Egress | Source Retention | Scope |
 |---|---|---|---|
-| `sentinel-proxy` (stdio Rug-Pull Firewall) | **None (0 outbound calls)** | **Zero** (local SHA-256 lockfile only) | Post-install `tools/list` schema drift & local credential redaction |
-| `docs/verify_offline.py` (DSSE / ES256 Verifier) | **None (0 outbound calls)** — verified in CI with `socket.socket` disabled | **Zero** | Offline cryptographic check of DSSE signature, 30d expiry & signed revocations (`0` VALID, `2` TAMPERED, `3` EXPIRED, `4` REVOKED) |
-| `ouroboros-sentinel` CLI / GitHub Action (Edge Oracle) | **HTTPS TLS 1.3 → `api.ouroboros-sentinel.dev`** | **Zero raw source stored** (ephemeral in-memory AST; D1 stores hashes/counts/signed metadata only) | Deterministic 16-check Python AST + TS/JS audit & ES256 attestation |
+| `sentinel-proxy` (stdio Rug-Pull Firewall) | **None (0 outbound calls)** | **Zero** (local SHA-256 lockfile only) | Fails closed on bad/missing `--require-lock` lockfiles; blocks new unpinned tools & unlisted `tools/call` by default; hashes full tool contract (`annotations`, `outputSchema`, `inputSchema`, `description`); quarantines `structuredContent`, `resources/read`, `prompts/get` & DLP leaks |
+| `docs/verify_offline.py` (DSSE / ES256 Verifier) | **None (0 outbound calls)** — verified in CI with `socket.socket` disabled | **Zero** | Verifies DSSE ES256 signature (OpenSSL `cryptography` when installed + pure-stdlib P-256 fallback), **ES256-signed `revocations.json`** (required by default), mandatory `expires_at`, `audit_passed`, and `--expected-commit` (`gitCommit`) |
+| `ouroboros-sentinel --audit` CLI / GitHub Action | **HTTPS TLS 1.3 → `api.ouroboros-sentinel.dev`** (explicit `--allow-edge-upload` required; private GitHub repos blocked by default) | **0-second raw-source retention** (ephemeral RAM only; zero D1/log writes in CLI `ephemeral: true` mode) | Deterministic 16-check Python AST + TS/JS audit & SARIF 2.1.0 output |
 
 - **Zero-Dependency CycloneDX 1.5 SBOM:** [`sbom.cdx.json`](./sbom.cdx.json) (verifies **0 third-party runtime dependencies**).
 - **Air-Gapped Offline Verification Proof:**
@@ -75,17 +73,17 @@ Deterministic **Python AST (10 checks) + TypeScript/JS (6 checks) = 16-rule MCP 
 
 ---
 
-## Data Handling, Telemetry & Key Custody
+## Data Handling, Retention, Residency & Key Custody
 
 - **Local `sentinel-proxy` (stdio Rug-Pull Firewall):** 100% local execution with **zero outbound telemetry**. Prompts, tool outputs, and local credentials never leave your machine. Covers local stdio MCP servers (does not intercept unproxied remote HTTP servers or behavioral attacks with unchanged tool schemas).
-- **Hosted Edge Audits (`POST /public/scan`):** Stateless in-memory analysis over TLS 1.3. Raw source code is **not persisted**; only SHA-256 content hashes, rule IDs, line numbers, and public repo slugs are logged for verified public GitHub audits.
+- **Hosted Edge Audits (`POST /public/scan`):** Stateless in-memory analysis in Cloudflare Workers Edge isolate memory (nearest PoP over TLS 1.3) with **0-second raw-source retention**. CLI `--audit` sends `ephemeral: true` (zero D1/KV/log writes) and blocks local/private-repo uploads unless `--allow-edge-upload` (or `allow_private_edge_upload: 'true'` with an Enterprise Pilot DPA) is explicitly set.
 - **Signing-Key Custody:** ECDSA P-256 (`ES256`) private keys are stored solely in encrypted Cloudflare Worker Secrets (`kid: ouroboros-p256-v1`). Verify signatures offline against `/.well-known/jwks.json` and refresh `/.well-known/revocations.json` periodically.
 
 ---
 
 ## Pinned GitHub Action (Native SARIF 2.1.0 Code Scanning)
 
-Always pin an immutable release tag (never `@main`) in production CI workflows:
+Always pin an immutable release tag or 40-char commit SHA (never `@main`) in production CI workflows:
 
 ```yaml
 name: Ouroboros Sentinel Security Gate
@@ -97,7 +95,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: nedjmekqr/ouroboros-sentinel@v3.11.0
+      - uses: nedjmekqr/ouroboros-sentinel@v3.11.2
         with:
           target: src
           format: sarif
