@@ -16,8 +16,9 @@ from typing import Any, Dict, List, Optional
 import urllib.error
 import urllib.request
 
+from . import __version__ as CLIENT_VERSION
+
 DEFAULT_EDGE_URL = "https://api.ouroboros-sentinel.dev"
-CLIENT_VERSION = "3.11.3"
 
 
 def _sarif_level(severity: str) -> str:
@@ -216,6 +217,110 @@ def main(argv: Optional[List[str]] = None) -> int:
         from .proxy import main as proxy_main
 
         return proxy_main(raw_argv[1:])
+
+    if raw_argv and raw_argv[0] == "verify":
+        from .verifier import main as verify_main
+
+        return verify_main(raw_argv[1:])
+
+    if raw_argv and raw_argv[0] == "approve-passport":
+        from . import airgap, verifier
+
+        p = argparse.ArgumentParser(prog="ouroboros-sentinel approve-passport")
+        p.add_argument("--passport", required=True)
+        p.add_argument("--enterprise-priv-jwk", required=True)
+        p.add_argument("--approver", action="append", required=True)
+        p.add_argument("--risk-class", choices=("low", "medium", "high", "critical"), default="medium")
+        p.add_argument("--change-ticket", default="CHG-0001")
+        p.add_argument("--min-revocation-sequence", type=int, default=1)
+        p.add_argument("--out", required=True)
+        pargs = p.parse_args(raw_argv[1:])
+        passport = verifier.loads_strict(Path(pargs.passport).read_text(encoding="utf-8"))
+        priv_jwk = verifier.loads_strict(Path(pargs.enterprise_priv_jwk).read_text(encoding="utf-8"))
+        env_doc = airgap.create_enterprise_approval(
+            passport,
+            priv_jwk,
+            approvers=pargs.approver,
+            risk_class=pargs.risk_class,
+            change_ticket=pargs.change_ticket,
+            minimum_revocation_sequence=pargs.min_revocation_sequence,
+        )
+        Path(pargs.out).write_text(json.dumps(env_doc, indent=2) + "\n", encoding="utf-8")
+        print(f"Wrote enterprise approval envelope to {pargs.out}")
+        return 0
+
+    if raw_argv and raw_argv[0] == "airgap-bundle":
+        from . import airgap, verifier
+
+        p = argparse.ArgumentParser(prog="ouroboros-sentinel airgap-bundle")
+        sub = p.add_subparsers(dest="action", required=True)
+        pe = sub.add_parser("export")
+        pe.add_argument("--passport", required=True)
+        pe.add_argument("--revocations", required=True)
+        pe.add_argument("--priv-jwk", required=True)
+        pe.add_argument("--enterprise-approval", default=None)
+        pe.add_argument("--rules-manifest", default=None)
+        pe.add_argument("--artifact", action="append", default=[])
+        pe.add_argument("--out", required=True)
+        pv = sub.add_parser("verify")
+        pv.add_argument("--bundle", required=True)
+        pv.add_argument("--jwks", required=True)
+        pv.add_argument("--enterprise-key", default=None)
+        pv.add_argument("--revocation-state", default=None)
+        pv.add_argument("--freshness-policy", choices=("legacy", "sealed-72h"), default="sealed-72h")
+        pv.add_argument("--allow-degraded", action="store_true")
+        pv.add_argument("--exit-profile", choices=("legacy", "sealed"), default="sealed")
+        pargs = p.parse_args(raw_argv[1:])
+        if pargs.action == "export":
+            priv_jwk = verifier.loads_strict(Path(pargs.priv_jwk).read_text(encoding="utf-8"))
+            airgap.export_airgap_bundle(
+                Path(pargs.out),
+                passport_path=Path(pargs.passport),
+                revocations_path=Path(pargs.revocations),
+                priv_jwk=priv_jwk,
+                enterprise_approval_path=Path(pargs.enterprise_approval) if pargs.enterprise_approval else None,
+                rules_manifest_path=Path(pargs.rules_manifest) if pargs.rules_manifest else None,
+                artifacts=[Path(a) for a in pargs.artifact],
+            )
+            print(f"Exported sealed air-gap bundle to {pargs.out}")
+            return 0
+        code, msg = airgap.verify_airgap_bundle(
+            Path(pargs.bundle),
+            jwks_path=Path(pargs.jwks),
+            enterprise_key_path=Path(pargs.enterprise_key) if pargs.enterprise_key else None,
+            revocation_state_path=Path(pargs.revocation_state) if pargs.revocation_state else None,
+            freshness_policy=pargs.freshness_policy,
+            allow_degraded=pargs.allow_degraded,
+            exit_profile=pargs.exit_profile,
+        )
+        print(msg)
+        return code
+
+    if raw_argv and raw_argv[0] == "verify-promotion":
+        from . import airgap, verifier
+
+        p = argparse.ArgumentParser(prog="ouroboros-sentinel verify-promotion")
+        p.add_argument("--candidate", required=True)
+        p.add_argument("--current", default=None)
+        p.add_argument("--enterprise-key", default=None)
+        p.add_argument("--break-glass", default=None)
+        p.add_argument("--state-out", default=None)
+        pargs = p.parse_args(raw_argv[1:])
+        cand = verifier.loads_strict(Path(pargs.candidate).read_text(encoding="utf-8"))
+        cur = verifier.loads_strict(Path(pargs.current).read_text(encoding="utf-8")) if pargs.current and Path(pargs.current).exists() else None
+        ent_raw = verifier.loads_strict(Path(pargs.enterprise_key).read_text(encoding="utf-8")) if pargs.enterprise_key else None
+        ent_jwks = {"keys": [ent_raw]} if (isinstance(ent_raw, dict) and "keys" not in ent_raw) else ent_raw
+        bg = verifier.loads_strict(Path(pargs.break_glass).read_text(encoding="utf-8")) if pargs.break_glass else None
+        code, msg = airgap.verify_promotion_transition(
+            cand,
+            cur,
+            enterprise_jwks=ent_jwks,
+            candidate_envelope=cand if "payloadType" in cand else None,
+            break_glass_envelope=bg,
+            state_out_path=Path(pargs.state_out) if pargs.state_out else None,
+        )
+        print(msg)
+        return code
 
     parser = argparse.ArgumentParser(
         prog="ouroboros-sentinel",

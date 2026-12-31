@@ -1,0 +1,66 @@
+services:
+  ouroboros-proxy:
+    image: python:3.12-slim
+    user: "10040:10040"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: "0.5"
+    command:
+      - python
+      - -m
+      - ouroboros_sentinel.proxy
+      - --listen
+      - 127.0.0.1:8787
+      - --upstream
+      - http://mcp-backend:9000/mcp
+      - --lock
+      - /etc/ouroboros/mcp-lock.json
+      - --require-lock
+      - --require-dsse
+      - /var/lib/ouroboros/trust/passport.dsse.json
+      - --jwks
+      - /var/lib/ouroboros/trust/jwks.json
+      - --revocations
+      - /var/lib/ouroboros/trust/revocations.json
+      - --enterprise-key
+      - /var/lib/ouroboros/trust/enterprise-iak.jwk.json
+      - --enterprise-approval
+      - /var/lib/ouroboros/trust/enterprise-approval.dsse.json
+      - --revocation-state
+      - /var/lib/ouroboros/state/revocation-hwm.json
+      - --freshness-policy
+      - sealed-72h
+      - --exit-profile
+      - sealed
+    ports:
+      - "127.0.0.1:8787:8787"
+    networks:
+      - mcp-internal
+    volumes:
+      - ./trust:/var/lib/ouroboros/trust:ro
+      - ./state:/var/lib/ouroboros/state:rw
+      - ./mcp-lock.json:/etc/ouroboros/mcp-lock.json:ro
+
+  mcp-backend:
+    image: registry.local/mcp/server@sha256:REPLACE_WITH_VERIFIED_OCI_DIGEST
+    user: "10041:10041"
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./seccomp-mcp-strict.json
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: "1.0"
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    networks:
+      - mcp-internal
+
+networks:
+  mcp-internal:
+    internal: true

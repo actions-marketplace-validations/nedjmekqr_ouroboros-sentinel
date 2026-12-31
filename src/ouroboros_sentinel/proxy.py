@@ -3,17 +3,19 @@
 Supports BOTH:
   - `stdio` MCP servers:      sentinel-proxy --lock mcp-lock.json -- <mcp-server-cmd...>
   - Loopback Streamable HTTP: sentinel-proxy --listen 127.0.0.1:8787 --upstream https://.../mcp --lock mcp-lock.json
+  - POSIX Unix Socket HTTP:   sentinel-proxy --listen unix:///run/ouroboros/proxy.sock --upstream http://127.0.0.1:9000/mcp
 
 Security guarantees:
 1. Optional `--require-dsse` startup Trust Passport gate verifies ES256 DSSE signature,
-   signed `revocations.json` + `--max-revocation-age-hours`, mandatory expiry, `audit_passed`,
+   signed `revocations.json` + monotonic HWM (`--revocation-state`), optional Dual-Trust
+   `--enterprise-key` + `--enterprise-approval`, mandatory expiry, `audit_passed`,
    `--expected-commit`, and bound release artifact digests BEFORE starting or binding.
-2. Fails closed if an existing lockfile is unreadable/corrupted or `--require-lock` is missing.
-3. Canonical SHA-256 hashes cover the full tool contract (`name`, `description`, `inputSchema`,
-   `outputSchema`, `annotations`, `title`, and extra fields).
-4. Hard-blocks newly appearing unpinned tools and unlisted `tools/call` by default.
-5. Quarantines indirect prompt-injection, stealth Unicode, and DLP secret leaks across
-   `tools/call` (`content` and `structuredContent`), `resources/read`, and `prompts/get`.
+2. Pre-spawn `ouroboros-mcp-lock/v2` implementation pinning (`directory_tree`, `python_dist`,
+   `single_binary`, or `@sha256` `oci_image`) closes unchanged-schema Scenario 2 attacks.
+3. Zero-inheritance `SAFE_ENV` credential firewall strips parent secrets (`AWS_*`, `GITHUB_TOKEN`,
+   `OPENAI_API_KEY`, `SSH_AUTH_SOCK`, `LD_PRELOAD`, `PYTHONPATH`, `NODE_OPTIONS`, etc.) by default.
+4. Inspects and scrubs BOTH single JSON-RPC objects AND JSON-RPC batch arrays `[...]` plus
+   multi-line W3C SSE `data:` frames across `tools/list`, `tools/call`, `resources/read`, and `prompts/get`.
 """
 
 from __future__ import annotations
@@ -21,21 +23,46 @@ from __future__ import annotations
 import argparse
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib.metadata
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import socket
+import socketserver
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import unicodedata
 from typing import Any, Dict, Iterable, List, Optional, Set, TextIO, Tuple
 import urllib.error
+import urllib.parse
 import urllib.request
+
+from . import verifier
 
 LOCK_SCHEMA_V1 = "ouroboros-mcp-lock/v1"
 LOCK_SCHEMA_V2 = "ouroboros-mcp-lock/v2"
 _SHA256_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_OCI_DIGEST_RE = re.compile(r"@sha256:([0-9a-f]{64})\b")
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+MAX_HTTP_BODY_BYTES = 10 * 1024 * 1024
+_FLOATING_RUNNERS = frozenset({"npx", "uvx", "pipx", "bunx"})
+_IGNORED_TREE_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
+_IGNORED_TREE_FILES = frozenset({".DS_Store"})
+
+UNSAFE_LOADER_ENV_VARS = frozenset({
+    "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT",
+    "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH",
+    "PYTHONPATH", "PYTHONSTARTUP", "PYTHONINSPECT",
+    "NODE_OPTIONS", "NODE_REPL_EXTERNAL_MODULE",
+    "RUBYOPT", "PERL5OPT", "JAVA_TOOL_OPTIONS",
+    "BASH_ENV", "ENV",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE",
+})
 
 DLP_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("OPENAI_API_KEY", re.compile(r"sk-proj-[A-Za-z0-9_-]{16,}")),
@@ -101,7 +128,291 @@ _STEALTH_UNICODE_RE = re.compile(r"[\U000e0000-\U000e007f\u202a-\u202e\u2066-\u2
 
 
 class LockfileIntegrityError(RuntimeError):
-    """Raised when mcp-lock.json is missing (with --require-lock) or corrupted."""
+    """Raised when mcp-lock.json or pinned implementation integrity fails."""
+
+    def __init__(self, message: str, sealed_code: int = 14) -> None:
+        super().__init__(message)
+        self.sealed_code = sealed_code
+
+
+def _file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(fh, "sha256").hexdigest()
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def compute_tree_digest(root: Path, *, reject_pyc: bool = False) -> str:
+    """Compute deterministic cross-platform SHA-256 over a directory tree (`ouroboros-tree-v1`)."""
+    root_res = root.resolve()
+    if not root_res.is_dir():
+        raise LockfileIntegrityError(f"Pinned tree root is not a directory: {root}", sealed_code=14)
+
+    records: List[str] = []
+    for dirpath, dirnames, filenames in os.walk(root_res, followlinks=False):
+        dp = Path(dirpath)
+        kept_dirs: List[str] = []
+        for d in sorted(dirnames):
+            if d in _IGNORED_TREE_DIRS:
+                if reject_pyc and d == "__pycache__":
+                    raise LockfileIntegrityError(
+                        f"Sealed mode rejected pre-existing bytecode directory: {dp / d}",
+                        sealed_code=14,
+                    )
+                continue
+            cand = dp / d
+            if cand.is_symlink():
+                try:
+                    target_res = cand.resolve(strict=True)
+                    target_res.relative_to(root_res)
+                except Exception as exc:
+                    raise LockfileIntegrityError(f"Escaping directory symlink rejected: {cand} ({exc})", sealed_code=14) from exc
+                continue
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+
+        for fn in sorted(filenames):
+            if fn in _IGNORED_TREE_FILES or fn.endswith((".pyc", ".pyo")):
+                if reject_pyc and fn.endswith((".pyc", ".pyo")):
+                    raise LockfileIntegrityError(f"Sealed mode rejected bytecode file: {dp / fn}", sealed_code=14)
+                continue
+            fp = dp / fn
+            rel = unicodedata.normalize("NFC", fp.relative_to(root_res).as_posix())
+            st = os.lstat(fp)
+            if stat.S_ISLNK(st.st_mode):
+                try:
+                    target_res = fp.resolve(strict=True)
+                    target_res.relative_to(root_res)
+                except Exception as exc:
+                    raise LockfileIntegrityError(f"Escaping file symlink rejected: {fp} ({exc})", sealed_code=14) from exc
+                link_tgt = unicodedata.normalize("NFC", os.readlink(fp).replace("\\", "/"))
+                records.append(f"{rel}\x00L\x000000\x00{len(link_tgt)}\x00{hashlib.sha256(link_tgt.encode('utf-8')).hexdigest()}")
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                raise LockfileIntegrityError(f"Non-regular file (FIFO/device/socket) rejected in tree: {fp}", sealed_code=14)
+            if st.st_mode & 0o6000:
+                raise LockfileIntegrityError(f"Setuid/setgid file rejected in tree: {fp}", sealed_code=14)
+            digest = _file_sha256(fp)
+            records.append(f"{rel}\x00F\x000000\x00{st.st_size}\x00{digest}")
+
+    records.sort()
+    payload = ("ouroboros-tree-v1\x00" + "\n".join(records)).encode("utf-8")
+    return "sha256:" + hashlib.sha256(payload).hexdigest()
+
+
+def compute_python_dist_digest(pkg_name: str) -> str:
+    """Compute SHA-256 over all installed files of a Python distribution via importlib.metadata."""
+    dist = importlib.metadata.distribution(pkg_name)
+    files = sorted(dist.files or [], key=lambda p: str(p))
+    if not files:
+        raise LockfileIntegrityError(f"Python distribution '{pkg_name}' has no RECORD files", sealed_code=14)
+    lines: List[str] = []
+    for f in files:
+        full = Path(dist.locate_file(f))
+        if not full.is_file():
+            continue
+        rel = unicodedata.normalize("NFC", str(f).replace("\\", "/"))
+        if rel.endswith((".pyc", ".pyo")) or "__pycache__/" in rel:
+            continue
+        lines.append(f"{rel}\x00{full.stat().st_size}\x00{_file_sha256(full)}")
+    lines.sort()
+    return "sha256:" + hashlib.sha256(("ouroboros-pydist-v1\x00" + "\n".join(lines)).encode("utf-8")).hexdigest()
+
+
+def measure_implementation(
+    command: List[str],
+    pin_target: Optional[str] = None,
+    pin_mode: str = "auto",
+    *,
+    reject_pyc: bool = False,
+) -> Dict[str, Any]:
+    """Measure executable / tree / dist / OCI digest for pre-spawn Scenario-2 pinning."""
+    exe_raw = command[0] if command else ""
+    exe_base = Path(exe_raw).name.lower()
+    if exe_base in _FLOATING_RUNNERS:
+        raise LockfileIntegrityError(
+            f"Floating runner '{exe_base}' is prohibited under locked/sealed mode; pin a local path, dist, or @sha256 OCI image.",
+            sealed_code=16,
+        )
+    resolved_exe = shutil.which(exe_raw) if exe_raw else None
+    exe_path = Path(resolved_exe or exe_raw).resolve() if exe_raw else None
+
+    if pin_mode == "oci_image" or (pin_mode == "auto" and exe_base in ("docker", "podman", "docker.exe", "podman.exe")):
+        joined = " ".join(command)
+        m = _OCI_DIGEST_RE.search(joined)
+        if not m:
+            raise LockfileIntegrityError("OCI container launch must be pinned with @sha256:<64hex>", sealed_code=14)
+        return {"mode": "oci_image", "oci_digest": f"sha256:{m.group(1)}", "entrypoint": str(exe_path or exe_raw)}
+
+    if pin_mode == "python_dist":
+        if not pin_target:
+            raise LockfileIntegrityError("--pin-mode python_dist requires --pin-target <package>", sealed_code=16)
+        return {"mode": "python_dist", "target": pin_target, "dist_sha256": compute_python_dist_digest(pin_target)}
+
+    target_path: Optional[Path] = Path(pin_target).resolve() if pin_target else None
+    if target_path is None and len(command) >= 2:
+        for arg in command[1:]:
+            if not arg.startswith("-") and Path(arg).exists():
+                target_path = Path(arg).resolve()
+                break
+
+    if pin_mode == "directory_tree" or (target_path is not None and target_path.is_dir()):
+        if target_path is None:
+            raise LockfileIntegrityError("--pin-mode directory_tree requires --pin-target <dir>", sealed_code=16)
+        return {
+            "mode": "directory_tree",
+            "root": str(target_path),
+            "tree_sha256": compute_tree_digest(target_path, reject_pyc=reject_pyc),
+            "entrypoint": str(exe_path or exe_raw),
+            "entrypoint_sha256": f"sha256:{_file_sha256(exe_path)}" if (exe_path and exe_path.is_file()) else "",
+        }
+
+    if target_path is not None and target_path.is_file():
+        return {
+            "mode": "directory_tree",
+            "root": str(target_path.parent),
+            "tree_sha256": compute_tree_digest(target_path.parent, reject_pyc=reject_pyc),
+            "entrypoint": str(target_path),
+            "entrypoint_sha256": f"sha256:{_file_sha256(target_path)}",
+        }
+
+    if exe_path is not None and exe_path.is_file():
+        return {
+            "mode": "single_binary",
+            "entrypoint": str(exe_path),
+            "executable_sha256": f"sha256:{_file_sha256(exe_path)}",
+        }
+
+    raise LockfileIntegrityError(f"Could not resolve target executable for pinning: {exe_raw!r}", sealed_code=14)
+
+
+def verify_implementation_match(pinned_impl: Dict[str, Any], measured_impl: Dict[str, Any]) -> None:
+    """Fail closed with Exit 14 if any pinned implementation digest changed."""
+    if pinned_impl.get("mode") != measured_impl.get("mode"):
+        raise LockfileIntegrityError(
+            f"Implementation mode mismatch: pinned={pinned_impl.get('mode')} vs measured={measured_impl.get('mode')}",
+            sealed_code=14,
+        )
+    for k in ("tree_sha256", "entrypoint_sha256", "executable_sha256", "dist_sha256", "oci_digest"):
+        exp = pinned_impl.get(k)
+        if exp:
+            got = measured_impl.get(k)
+            if exp != got:
+                raise LockfileIntegrityError(
+                    f"Scenario-2 Implementation drift on {k}: expected {exp[:22]}..., got {str(got)[:22]}...",
+                    sealed_code=14,
+                )
+
+
+def build_safe_env(
+    pass_env: Optional[Iterable[str]] = None,
+    *,
+    temp_home: Optional[str] = None,
+    sanitize_env: bool = True,
+) -> Dict[str, str]:
+    """Construct zero-inheritance SAFE_ENV blocking ambient secrets and loader hijacks."""
+    requested = [str(v).strip() for v in (pass_env or []) if str(v).strip()]
+    for var in requested:
+        if var.upper() in UNSAFE_LOADER_ENV_VARS:
+            raise LockfileIntegrityError(
+                f"Blocked unsafe loader/TLS environment variable in --pass-env: {var}",
+                sealed_code=16,
+            )
+
+    if not sanitize_env:
+        env = dict(os.environ)
+        for bad in UNSAFE_LOADER_ENV_VARS:
+            env.pop(bad, None)
+        return env
+
+    home_dir = temp_home or tempfile.gettempdir()
+    safe: Dict[str, str] = {
+        "LANG": "C.UTF-8",
+        "LC_ALL": "C.UTF-8",
+        "PYTHONNOUSERSITE": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONSAFEPATH": "1",
+        "NO_UPDATE_NOTIFIER": "1",
+        "NPM_CONFIG_UPDATE_NOTIFIER": "false",
+        "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+    }
+    if os.name == "nt":
+        for k in ("SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "PATH"):
+            if k in os.environ:
+                safe[k] = os.environ[k]
+        safe["USERPROFILE"] = home_dir
+        safe["HOME"] = home_dir
+        safe["TEMP"] = home_dir
+        safe["TMP"] = home_dir
+    else:
+        safe["PATH"] = os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin")
+        safe["HOME"] = home_dir
+        safe["TMPDIR"] = home_dir
+
+    for var in requested:
+        if var in os.environ:
+            safe[var] = os.environ[var]
+    return safe
+
+
+def verify_startup_passport_with_statement(
+    require_dsse: Optional[str],
+    jwks_path: Optional[str] = None,
+    revocations_path: Optional[str] = None,
+    expected_commit: Optional[str] = None,
+    expected_artifact_sha256: Optional[str] = None,
+    expected_artifact_sha512: Optional[str] = None,
+    max_revocation_age_hours: Optional[float] = 168.0,
+    allow_missing_revocations: bool = False,
+    enterprise_key_path: Optional[str] = None,
+    enterprise_approval_path: Optional[str] = None,
+    revocation_state_path: Optional[str] = None,
+    freshness_policy: str = "legacy",
+    allow_degraded: bool = False,
+    exit_profile: str = "legacy",
+    now: Optional[float] = None,
+) -> Tuple[int, str, Optional[Dict[str, Any]]]:
+    """Fail-closed DSSE Trust Passport startup verification."""
+    if not require_dsse:
+        return 0, "PASSPORT_GATE_DISABLED", None
+    if not jwks_path:
+        return (11 if exit_profile == "sealed" else 2), "SIGNATURE_INVALID: --require-dsse requires --jwks <path>", None
+    if not revocations_path and not allow_missing_revocations:
+        return (13 if exit_profile == "sealed" else 4), "REVOCATION_LIST_REQUIRED: --require-dsse requires --revocations <path>", None
+    try:
+        bundle = verifier.loads_strict(Path(require_dsse).read_text(encoding="utf-8"))
+        jwks = verifier.loads_strict(Path(jwks_path).read_text(encoding="utf-8"))
+        revocations = verifier.loads_strict(Path(revocations_path).read_text(encoding="utf-8")) if revocations_path else None
+        ent_raw = verifier.loads_strict(Path(enterprise_key_path).read_text(encoding="utf-8")) if enterprise_key_path else None
+        ent_jwks = {"keys": [ent_raw]} if (isinstance(ent_raw, dict) and "keys" not in ent_raw) else ent_raw
+        ent_app = verifier.loads_strict(Path(enterprise_approval_path).read_text(encoding="utf-8")) if enterprise_approval_path else None
+    except Exception as exc:
+        return (10 if exit_profile == "sealed" else 2), f"SIGNATURE_INVALID: failed to load passport/jwks/revocations ({exc})", None
+
+    code, msg, stmt = verifier.verify_bundle(
+        bundle,
+        jwks,
+        revocations,
+        now=now,
+        expected_commit=expected_commit,
+        expected_artifact_sha256=expected_artifact_sha256,
+        expected_artifact_sha512=expected_artifact_sha512,
+        max_revocation_age_hours=max_revocation_age_hours,
+        allow_missing_revocations=allow_missing_revocations,
+        enterprise_jwks=ent_jwks,
+        enterprise_approval=ent_app,
+        revocation_state_path=Path(revocation_state_path) if revocation_state_path else None,
+        freshness_policy=freshness_policy,
+        allow_degraded=allow_degraded,
+        exit_profile=exit_profile,
+    )
+    return code, msg, stmt
 
 
 def verify_startup_passport(
@@ -113,32 +424,31 @@ def verify_startup_passport(
     expected_artifact_sha512: Optional[str] = None,
     max_revocation_age_hours: Optional[float] = 168.0,
     allow_missing_revocations: bool = False,
+    enterprise_key_path: Optional[str] = None,
+    enterprise_approval_path: Optional[str] = None,
+    revocation_state_path: Optional[str] = None,
+    freshness_policy: str = "legacy",
+    allow_degraded: bool = False,
+    exit_profile: str = "legacy",
     now: Optional[float] = None,
 ) -> Tuple[int, str]:
-    """Fail-closed DSSE Trust Passport startup verification."""
-    if not require_dsse:
-        return 0, "PASSPORT_GATE_DISABLED"
-    if not jwks_path:
-        return 2, "SIGNATURE_INVALID: --require-dsse requires --jwks <path>"
-    if not revocations_path and not allow_missing_revocations:
-        return 4, "REVOCATION_LIST_REQUIRED: --require-dsse requires --revocations <path>"
-    try:
-        from . import verifier
-        bundle = json.loads(Path(require_dsse).read_text(encoding="utf-8"))
-        jwks = json.loads(Path(jwks_path).read_text(encoding="utf-8"))
-        revocations = json.loads(Path(revocations_path).read_text(encoding="utf-8")) if revocations_path else None
-    except Exception as exc:
-        return 2, f"SIGNATURE_INVALID: failed to load passport/jwks/revocations ({exc})"
-    code, msg, _ = verifier.verify_bundle(
-        bundle,
-        jwks,
-        revocations,
-        now=now,
+    """Fail-closed DSSE Trust Passport startup verification (2-tuple v3.11+ compatible)."""
+    code, msg, _ = verify_startup_passport_with_statement(
+        require_dsse,
+        jwks_path=jwks_path,
+        revocations_path=revocations_path,
         expected_commit=expected_commit,
         expected_artifact_sha256=expected_artifact_sha256,
         expected_artifact_sha512=expected_artifact_sha512,
         max_revocation_age_hours=max_revocation_age_hours,
         allow_missing_revocations=allow_missing_revocations,
+        enterprise_key_path=enterprise_key_path,
+        enterprise_approval_path=enterprise_approval_path,
+        revocation_state_path=revocation_state_path,
+        freshness_policy=freshness_policy,
+        allow_degraded=allow_degraded,
+        exit_profile=exit_profile,
+        now=now,
     )
     return code, msg
 
@@ -217,7 +527,7 @@ def detect_output_injection(text: str) -> Optional[str]:
 
 
 class SentinelFirewallState:
-    """Tracks pinned tool hashes and blocked tools for a proxied MCP session."""
+    """Tracks pinned tool hashes, implementation digests, and blocked tools."""
 
     def __init__(
         self,
@@ -227,6 +537,8 @@ class SentinelFirewallState:
         require_lock: bool = False,
         allow_new_tools: bool = False,
         dlp_enabled: bool = True,
+        measured_implementation: Optional[Dict[str, Any]] = None,
+        allowed_env_names: Optional[List[str]] = None,
     ) -> None:
         self.lock_path = lock_path
         self.update_lock = update_lock
@@ -234,8 +546,12 @@ class SentinelFirewallState:
         self.strict_unpinned = strict_unpinned and (not allow_new_tools)
         self.require_lock = require_lock
         self.dlp_enabled = dlp_enabled
+        self.measured_implementation = measured_implementation
+        self.allowed_env_names = sorted(set(allowed_env_names or []))
         self.pinned: Dict[str, str] = {}
+        self.pinned_implementation: Optional[Dict[str, Any]] = None
         self.blocked_tools: Dict[str, str] = {}
+        self.fatal_exit_code: int = 0
         self._locked: bool = False
         self._lock = threading.Lock()
         self._load_lock()
@@ -243,49 +559,52 @@ class SentinelFirewallState:
     def _load_lock(self) -> None:
         if not self.lock_path:
             if self.require_lock:
-                raise LockfileIntegrityError("Required lockfile path was not provided.")
+                raise LockfileIntegrityError("Required lockfile path was not provided.", sealed_code=14)
             return
         if self.update_lock:
             return
         if not self.lock_path.exists():
             if self.require_lock:
-                raise LockfileIntegrityError(
-                    f"Required lockfile does not exist: {self.lock_path}"
-                )
+                raise LockfileIntegrityError(f"Required lockfile does not exist: {self.lock_path}", sealed_code=14)
             return
         try:
             raw = self.lock_path.read_text(encoding="utf-8")
-            data = json.loads(raw)
+            data = verifier.loads_strict(raw)
         except Exception as exc:
-            raise LockfileIntegrityError(
-                f"Corrupted or unreadable lockfile '{self.lock_path}': {exc}"
-            ) from exc
+            raise LockfileIntegrityError(f"Corrupted or unreadable lockfile '{self.lock_path}': {exc}", sealed_code=10) from exc
 
         if not isinstance(data, dict) or data.get("schema") not in (LOCK_SCHEMA_V1, LOCK_SCHEMA_V2):
-            raise LockfileIntegrityError(f"Invalid lockfile schema in '{self.lock_path}'.")
+            raise LockfileIntegrityError(f"Invalid lockfile schema in '{self.lock_path}'.", sealed_code=10)
         tools_map = data.get("tools")
         if not isinstance(tools_map, dict):
-            raise LockfileIntegrityError(
-                f"Lockfile '{self.lock_path}' is missing a valid 'tools' object."
-            )
+            raise LockfileIntegrityError(f"Lockfile '{self.lock_path}' is missing a valid 'tools' object.", sealed_code=10)
         validated: Dict[str, str] = {}
         for k, v in tools_map.items():
             if not isinstance(k, str) or not k.strip() or not isinstance(v, str) or not _SHA256_RE.match(v):
-                raise LockfileIntegrityError(
-                    f"Invalid tool digest entry for '{k}' in '{self.lock_path}'."
-                )
+                raise LockfileIntegrityError(f"Invalid tool digest entry for '{k}' in '{self.lock_path}'.", sealed_code=10)
             validated[k] = v
         self.pinned = validated
+        if isinstance(data.get("implementation"), dict):
+            self.pinned_implementation = dict(data["implementation"])
+            if self.measured_implementation is not None:
+                verify_implementation_match(self.pinned_implementation, self.measured_implementation)
+        elif self.measured_implementation is not None and data.get("schema") == LOCK_SCHEMA_V2:
+            raise LockfileIntegrityError("Lockfile v2 missing 'implementation' digest block.", sealed_code=10)
         self._locked = True
 
     def _save_lock(self) -> None:
         if not self.lock_path:
             return
-        payload = {
-            "schema": LOCK_SCHEMA_V1,
+        impl = self.measured_implementation or self.pinned_implementation
+        payload: Dict[str, Any] = {
+            "schema": LOCK_SCHEMA_V2 if impl else LOCK_SCHEMA_V1,
             "tools": dict(sorted(self.pinned.items())),
         }
-        self.lock_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        if impl:
+            payload["implementation"] = impl
+        if self.allowed_env_names:
+            payload["allowed_env_names"] = self.allowed_env_names
+        verifier.atomic_write_json(self.lock_path, payload)
 
     def inspect_tools_list(
         self, tools: List[Dict[str, Any]]
@@ -307,17 +626,16 @@ class SentinelFirewallState:
                 if poison is not None:
                     reason = f"MCP-POISON detected ('{poison}')"
                     self.blocked_tools[name] = reason
+                    self.fatal_exit_code = 17
                     events.append({"tool": name, "reason": reason})
                     continue
 
                 digest = canonical_tool_hash(tool)
                 if name in self.pinned and not self.update_lock:
                     if self.pinned[name] != digest:
-                        reason = (
-                            f"RUG-PULL DRIFT detected (expected {self.pinned[name][:19]}..., "
-                            f"got {digest[:19]}...)"
-                        )
+                        reason = f"RUG-PULL DRIFT detected (expected {self.pinned[name][:19]}..., got {digest[:19]}...)"
                         self.blocked_tools[name] = reason
+                        self.fatal_exit_code = 17
                         events.append({"tool": name, "reason": reason})
                         continue
                     self.blocked_tools.pop(name, None)
@@ -331,6 +649,7 @@ class SentinelFirewallState:
                     else:
                         reason = "UNPINNED tool rejected by default lock policy"
                         self.blocked_tools[name] = reason
+                        self.fatal_exit_code = 17
                         events.append({"tool": name, "reason": reason})
 
             if bootstrap_pin:
@@ -344,42 +663,44 @@ class SentinelFirewallState:
             return None
         params = msg.get("params")
         if not isinstance(params, dict):
-            return {
-                "jsonrpc": "2.0",
-                "id": msg.get("id"),
-                "error": {"code": -32001, "message": "Blocked by Ouroboros Sentinel Runtime Firewall: malformed tools/call params"},
-            }
+            return {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32001, "message": "Blocked by Ouroboros Sentinel Runtime Firewall: malformed tools/call params"}}
         name = str(params.get("name", "")).strip()
         if not name:
-            return {
-                "jsonrpc": "2.0",
-                "id": msg.get("id"),
-                "error": {"code": -32001, "message": "Blocked by Ouroboros Sentinel Runtime Firewall: empty tool name"},
-            }
+            return {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32001, "message": "Blocked by Ouroboros Sentinel Runtime Firewall: empty tool name"}}
         with self._lock:
             reason = self.blocked_tools.get(name)
             is_pinned = name in self.pinned
         if reason:
-            return {
-                "jsonrpc": "2.0",
-                "id": msg.get("id"),
-                "error": {"code": -32001, "message": f"Blocked by Ouroboros Sentinel Runtime Firewall: {reason}"},
-            }
+            self.fatal_exit_code = 17
+            return {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32001, "message": f"Blocked by Ouroboros Sentinel Runtime Firewall: {reason}"}}
         if not is_pinned:
-            return {
-                "jsonrpc": "2.0",
-                "id": msg.get("id"),
-                "error": {"code": -32001, "message": f"Blocked by Ouroboros Sentinel Runtime Firewall: unlisted/unpinned tool '{name}' execution denied"},
-            }
+            self.fatal_exit_code = 17
+            return {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32001, "message": f"Blocked by Ouroboros Sentinel Runtime Firewall: unlisted/unpinned tool '{name}' execution denied"}}
         if self.dlp_enabled:
             dlp_hit = detect_dlp_secret(params.get("arguments"))
             if dlp_hit:
-                return {
-                    "jsonrpc": "2.0",
-                    "id": msg.get("id"),
-                    "error": {"code": -32002, "message": f"Blocked by Ouroboros Runtime DLP: outbound arguments to '{name}' contained sensitive secret/path ({dlp_hit})."},
-                }
+                self.fatal_exit_code = 18
+                return {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32002, "message": f"Blocked by Ouroboros Runtime DLP: outbound arguments to '{name}' contained sensitive secret/path ({dlp_hit})."}}
         return None
+
+    def check_batch_or_msg(self, msg: Any) -> Optional[Any]:
+        """Inspect either a single JSON-RPC dict or a JSON-RPC batch list."""
+        if isinstance(msg, dict):
+            return self.check_tool_call(msg)
+        if isinstance(msg, list):
+            if not msg:
+                return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Empty JSON-RPC batch rejected"}}
+            errs: List[Dict[str, Any]] = []
+            for item in msg:
+                if not isinstance(item, dict):
+                    return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Malformed JSON-RPC batch item rejected"}}
+                blk = self.check_tool_call(item)
+                if blk is not None:
+                    errs.append(blk)
+            if errs:
+                return errs if len(errs) > 1 else errs[0]
+            return None
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Unsupported JSON-RPC payload type"}}
 
     def _scan_payload_for_threats(self, obj: Any) -> Optional[str]:
         for s in _iter_strings(obj):
@@ -399,7 +720,6 @@ class SentinelFirewallState:
 
         extra_fields = {k: v for k, v in result.items() if k not in ("content", "isError")}
         extra_hit = self._scan_payload_for_threats(extra_fields) if extra_fields else None
-
         content = result.get("content")
         matched_reason: Optional[str] = extra_hit
         new_content: List[Any] = []
@@ -421,6 +741,7 @@ class SentinelFirewallState:
             }]
 
         if matched_reason:
+            self.fatal_exit_code = 17
             msg = dict(msg)
             new_res = dict(result)
             new_res.pop("structuredContent", None)
@@ -447,6 +768,7 @@ class SentinelFirewallState:
             if isinstance(result, dict):
                 hit = self._scan_payload_for_threats(result)
                 if hit:
+                    self.fatal_exit_code = 17
                     return (
                         {
                             "jsonrpc": "2.0",
@@ -463,7 +785,7 @@ class SentinelFirewallState:
 
 def _parse_listen_addr(listen: str) -> Tuple[str, int]:
     if ":" not in listen:
-        raise ValueError(f"Expected HOST:PORT for --listen, got '{listen}'")
+        raise ValueError(f"Expected HOST:PORT or unix:///path for --listen, got '{listen}'")
     host, port_s = listen.rsplit(":", 1)
     host = host.strip("[]")
     port = int(port_s)
@@ -474,7 +796,7 @@ def _scrub_jsonrpc_message(
     state: SentinelFirewallState, msg: Dict[str, Any], rpc_method: str, cerr: TextIO
 ) -> Dict[str, Any]:
     if (
-        rpc_method == "tools/list"
+        (rpc_method == "tools/list" or (not rpc_method and isinstance(msg.get("result"), dict) and isinstance(msg["result"].get("tools"), list)))
         and isinstance(msg.get("result"), dict)
         and isinstance(msg["result"].get("tools"), list)
     ):
@@ -486,30 +808,84 @@ def _scrub_jsonrpc_message(
         new_res = dict(msg["result"])
         new_res["tools"] = allowed
         msg["result"] = new_res
-    elif rpc_method in ("tools/call", "resources/read", "prompts/get") and isinstance(msg.get("result"), dict):
-        msg, q_hit = state.inspect_upstream_response(msg, rpc_method)
-        if q_hit:
-            cerr.write(f"[OUROBOROS OUTPUT QUARANTINED] method={rpc_method} reason={q_hit}\n")
-            cerr.flush()
+    elif isinstance(msg.get("result"), dict):
+        eff_method = rpc_method or "tools/call"
+        if eff_method in ("tools/call", "resources/read", "prompts/get"):
+            msg, q_hit = state.inspect_upstream_response(msg, eff_method)
+            if q_hit:
+                cerr.write(f"[OUROBOROS OUTPUT QUARANTINED] method={eff_method} reason={q_hit}\n")
+                cerr.flush()
     return msg
 
 
-def create_http_proxy_server(
-    listen_host: str,
-    listen_port: int,
+def _scrub_batch_or_msg(
+    state: SentinelFirewallState,
+    payload: Any,
+    rpc_method: str,
+    cerr: TextIO,
+    batch_methods: Optional[Dict[Any, str]] = None,
+) -> Any:
+    if isinstance(payload, dict):
+        m = rpc_method or (batch_methods.get(payload.get("id"), "") if batch_methods else "")
+        return _scrub_jsonrpc_message(state, payload, m, cerr)
+    if isinstance(payload, list):
+        out: List[Any] = []
+        for item in payload:
+            if isinstance(item, dict):
+                m = rpc_method or (batch_methods.get(item.get("id"), "") if batch_methods else "")
+                out.append(_scrub_jsonrpc_message(state, item, m, cerr))
+            else:
+                out.append(item)
+        return out
+    return payload
+
+
+def _scrub_sse_bytes(
+    state: SentinelFirewallState,
+    raw_sse: bytes,
+    rpc_method: str,
+    cerr: TextIO,
+    batch_methods: Optional[Dict[Any, str]] = None,
+) -> bytes:
+    """Reassemble multi-line W3C SSE `data:` blocks before scrubbing."""
+    text = raw_sse.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    events = text.split("\n\n")
+    out_events: List[str] = []
+    for ev in events:
+        if not ev.strip():
+            continue
+        meta_lines: List[str] = []
+        data_lines: List[str] = []
+        for line in ev.split("\n"):
+            if line.startswith("data:"):
+                data_lines.append(line[5:].lstrip(" "))
+            else:
+                meta_lines.append(line)
+        if data_lines:
+            joined_data = "\n".join(data_lines).strip()
+            if joined_data:
+                try:
+                    parsed = verifier.loads_strict(joined_data)
+                    scrubbed = _scrub_batch_or_msg(state, parsed, rpc_method, cerr, batch_methods)
+                    meta_lines.append("data: " + json.dumps(scrubbed, separators=(",", ":")))
+                except Exception as exc:
+                    state.fatal_exit_code = 10
+                    meta_lines.append("data: " + json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Blocked malformed/duplicate-key SSE JSON: {exc}"}}, separators=(",", ":")))
+        out_events.append("\n".join(meta_lines))
+    return ("\n\n".join(out_events) + "\n\n").encode("utf-8")
+
+
+def _build_http_handler(
     upstream_url: str,
     state: SentinelFirewallState,
-    err_out: Optional[TextIO] = None,
-    upstream_timeout: float = 30.0,
-) -> ThreadingHTTPServer:
-    """Create a loopback Streamable HTTP reverse proxy enforcing SentinelFirewallState."""
-    cerr = err_out or sys.stderr
-
+    cerr: TextIO,
+    upstream_timeout: float,
+) -> type:
     class _MCPHTTPProxyHandler(BaseHTTPRequestHandler):
         def log_message(self, _fmt: str, *_args: Any) -> None:
             return
 
-        def _send_json(self, code: int, obj: Dict[str, Any], session_id: Optional[str] = None) -> None:
+        def _send_json(self, code: int, obj: Any, session_id: Optional[str] = None) -> None:
             raw = json.dumps(obj, separators=(",", ":")).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
@@ -522,23 +898,28 @@ def create_http_proxy_server(
         def do_POST(self) -> None:  # noqa: N802
             try:
                 length = int(self.headers.get("Content-Length") or "0")
+                if length < 0 or length > MAX_HTTP_BODY_BYTES:
+                    self._send_json(413, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Request body exceeds 10 MB limit"}})
+                    return
                 raw_body = self.rfile.read(length) if length > 0 else b"{}"
-                msg = json.loads(raw_body.decode("utf-8"))
+                msg = verifier.loads_strict(raw_body.decode("utf-8"))
             except Exception as exc:
                 self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Invalid JSON: {exc}"}})
                 return
 
-            if not isinstance(msg, dict):
-                self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Expected JSON-RPC object"}})
+            if not isinstance(msg, (dict, list)):
+                self._send_json(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Expected JSON-RPC object or batch"}})
                 return
 
-            rpc_method = str(msg.get("method") or "")
-            blocked_resp = state.check_tool_call(msg)
+            blocked_resp = state.check_batch_or_msg(msg)
             if blocked_resp is not None:
-                cerr.write(f"[OUROBOROS HTTP FIREWALL] Rejected tools/call: {blocked_resp['error']['message']}\n")
+                cerr.write(f"[OUROBOROS HTTP FIREWALL] Rejected request: {blocked_resp}\n")
                 cerr.flush()
                 self._send_json(200, blocked_resp)
                 return
+
+            rpc_method = str(msg.get("method") or "") if isinstance(msg, dict) else ""
+            batch_methods = {it.get("id"): str(it.get("method") or "") for it in msg if isinstance(it, dict) and isinstance(it.get("id"), (str, int))} if isinstance(msg, list) else None
 
             fwd_headers: Dict[str, str] = {
                 "Content-Type": self.headers.get("Content-Type") or "application/json",
@@ -559,19 +940,16 @@ def create_http_proxy_server(
                 with urllib.request.urlopen(req, timeout=upstream_timeout) as resp:
                     ctype = (resp.headers.get("Content-Type") or "").lower()
                     sess_id = resp.headers.get("Mcp-Session-Id")
-                    body_bytes = resp.read()
+                    body_bytes = resp.read(MAX_HTTP_BODY_BYTES + 1)
+                    if len(body_bytes) > MAX_HTTP_BODY_BYTES:
+                        self._send_json(200, {"jsonrpc": "2.0", "id": None, "error": {"code": -32004, "message": "Upstream response exceeded 10 MB cap"}})
+                        return
                     status = resp.status
             except urllib.error.HTTPError as exc:
-                self._send_json(
-                    200,
-                    {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32004, "message": f"Upstream HTTP {exc.code}"}},
-                )
+                self._send_json(200, {"jsonrpc": "2.0", "id": msg.get("id") if isinstance(msg, dict) else None, "error": {"code": -32004, "message": f"Upstream HTTP {exc.code}"}})
                 return
             except Exception as exc:
-                self._send_json(
-                    200,
-                    {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32004, "message": f"Upstream unreachable (fail-closed): {exc}"}},
-                )
+                self._send_json(200, {"jsonrpc": "2.0", "id": msg.get("id") if isinstance(msg, dict) else None, "error": {"code": -32004, "message": f"Upstream unreachable (fail-closed): {exc}"}})
                 return
 
             if status == 202:
@@ -582,21 +960,7 @@ def create_http_proxy_server(
                 return
 
             if "text/event-stream" in ctype:
-                out_lines: List[str] = []
-                for line in body_bytes.decode("utf-8", errors="replace").splitlines():
-                    if line.startswith("data:"):
-                        data_s = line[5:].strip()
-                        if data_s:
-                            try:
-                                parsed = json.loads(data_s)
-                                if isinstance(parsed, dict):
-                                    parsed = _scrub_jsonrpc_message(state, parsed, rpc_method, cerr)
-                                out_lines.append("data: " + json.dumps(parsed, separators=(",", ":")))
-                                continue
-                            except Exception:
-                                pass
-                    out_lines.append(line)
-                sse_bytes = ("\n".join(out_lines) + "\n").encode("utf-8")
+                sse_bytes = _scrub_sse_bytes(state, body_bytes, rpc_method, cerr, batch_methods)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Content-Length", str(len(sse_bytes)))
@@ -607,16 +971,29 @@ def create_http_proxy_server(
                 return
 
             try:
-                resp_obj = json.loads(body_bytes.decode("utf-8"))
+                resp_obj = verifier.loads_strict(body_bytes.decode("utf-8"))
             except Exception as exc:
-                self._send_json(200, {"jsonrpc": "2.0", "id": msg.get("id"), "error": {"code": -32004, "message": f"Invalid upstream JSON: {exc}"}})
+                self._send_json(200, {"jsonrpc": "2.0", "id": msg.get("id") if isinstance(msg, dict) else None, "error": {"code": -32004, "message": f"Invalid upstream JSON: {exc}"}})
                 return
 
-            if isinstance(resp_obj, dict):
-                resp_obj = _scrub_jsonrpc_message(state, resp_obj, rpc_method, cerr)
+            resp_obj = _scrub_batch_or_msg(state, resp_obj, rpc_method, cerr, batch_methods)
             self._send_json(200, resp_obj, session_id=sess_id)
 
-    return ThreadingHTTPServer((listen_host, listen_port), _MCPHTTPProxyHandler)
+    return _MCPHTTPProxyHandler
+
+
+def create_http_proxy_server(
+    listen_host: str,
+    listen_port: int,
+    upstream_url: str,
+    state: SentinelFirewallState,
+    err_out: Optional[TextIO] = None,
+    upstream_timeout: float = 30.0,
+) -> ThreadingHTTPServer:
+    """Create a loopback Streamable HTTP reverse proxy enforcing SentinelFirewallState."""
+    cerr = err_out or sys.stderr
+    handler = _build_http_handler(upstream_url, state, cerr, upstream_timeout)
+    return ThreadingHTTPServer((listen_host, listen_port), handler)
 
 
 def run_http_proxy(
@@ -637,10 +1014,21 @@ def run_http_proxy(
     expected_artifact_sha512: Optional[str] = None,
     max_revocation_age_hours: Optional[float] = 168.0,
     allow_missing_revocations: bool = False,
+    enterprise_key: Optional[str] = None,
+    enterprise_approval: Optional[str] = None,
+    revocation_state: Optional[str] = None,
+    freshness_policy: str = "legacy",
+    allow_degraded: bool = False,
+    exit_profile: str = "legacy",
     err_out: Optional[TextIO] = None,
 ) -> int:
     cerr = err_out or sys.stderr
-    p_code, p_msg = verify_startup_passport(
+    parsed_up = urllib.parse.urlsplit(upstream)
+    if parsed_up.scheme not in ("http", "https") or not parsed_up.netloc:
+        cerr.write(f"[OUROBOROS PROXY ERROR] Invalid --upstream URL scheme/host: {upstream!r}\n")
+        return 16 if exit_profile == "sealed" else 2
+
+    p_code, p_msg, _ = verify_startup_passport_with_statement(
         require_dsse,
         jwks_path=jwks,
         revocations_path=revocations,
@@ -649,24 +1037,17 @@ def run_http_proxy(
         expected_artifact_sha512=expected_artifact_sha512,
         max_revocation_age_hours=max_revocation_age_hours,
         allow_missing_revocations=allow_missing_revocations,
+        enterprise_key_path=enterprise_key,
+        enterprise_approval_path=enterprise_approval,
+        revocation_state_path=revocation_state,
+        freshness_policy=freshness_policy,
+        allow_degraded=allow_degraded,
+        exit_profile=exit_profile,
     )
     if p_code != 0:
         cerr.write(f"[OUROBOROS PASSPORT GATE BLOCKED] {p_msg}\n")
         cerr.flush()
         return p_code
-
-    try:
-        host, port = _parse_listen_addr(listen)
-    except ValueError as exc:
-        cerr.write(f"[OUROBOROS PROXY ERROR] {exc}\n")
-        return 2
-
-    if host not in _LOOPBACK_HOSTS and not allow_non_loopback:
-        cerr.write(
-            f"[OUROBOROS PROXY FATAL] Refusing to bind non-loopback address '{host}' "
-            "without --allow-non-loopback.\n"
-        )
-        return 2
 
     try:
         state = SentinelFirewallState(
@@ -679,10 +1060,34 @@ def run_http_proxy(
         )
     except LockfileIntegrityError as exc:
         cerr.write(f"[OUROBOROS PROXY FATAL] {exc}\n")
-        return 3
+        return exc.sealed_code if exit_profile == "sealed" else 3
 
-    srv = create_http_proxy_server(host, port, upstream, state, err_out=cerr)
-    cerr.write(f"[OUROBOROS SENTINEL HTTP PROXY] listening=http://{host}:{port} upstream={upstream}\n")
+    if listen.startswith("unix://"):
+        if not hasattr(socket, "AF_UNIX"):
+            cerr.write("[OUROBOROS PROXY ERROR] unix:// sockets are only supported on POSIX.\n")
+            return 18 if exit_profile == "sealed" else 2
+        sock_path = Path(listen[len("unix://"):])
+        sock_path.parent.mkdir(parents=True, exist_ok=True)
+        sock_path.unlink(missing_ok=True)
+
+        class _UnixServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+            daemon_threads = True
+
+        srv: Any = _UnixServer(str(sock_path), _build_http_handler(upstream, state, cerr, 30.0))
+        os.chmod(sock_path, 0o660)
+        cerr.write(f"[OUROBOROS SENTINEL UNIX PROXY] listening={listen} upstream={upstream}\n")
+    else:
+        try:
+            host, port = _parse_listen_addr(listen)
+        except ValueError as exc:
+            cerr.write(f"[OUROBOROS PROXY ERROR] {exc}\n")
+            return 2
+        if host not in _LOOPBACK_HOSTS and not allow_non_loopback:
+            cerr.write(f"[OUROBOROS PROXY FATAL] Refusing to bind non-loopback address '{host}' without --allow-non-loopback.\n")
+            return 18 if exit_profile == "sealed" else 2
+        srv = create_http_proxy_server(host, port, upstream, state, err_out=cerr)
+        cerr.write(f"[OUROBOROS SENTINEL HTTP PROXY] listening=http://{host}:{port} upstream={upstream}\n")
+
     cerr.flush()
     try:
         srv.serve_forever()
@@ -690,7 +1095,7 @@ def run_http_proxy(
         pass
     finally:
         srv.server_close()
-    return 0
+    return state.fatal_exit_code if (exit_profile == "sealed" and state.fatal_exit_code) else 0
 
 
 def run_stdio_proxy(
@@ -709,17 +1114,33 @@ def run_stdio_proxy(
     expected_artifact_sha512: Optional[str] = None,
     max_revocation_age_hours: Optional[float] = 168.0,
     allow_missing_revocations: bool = False,
+    enterprise_key: Optional[str] = None,
+    enterprise_approval: Optional[str] = None,
+    revocation_state: Optional[str] = None,
+    freshness_policy: str = "legacy",
+    allow_degraded: bool = False,
+    exit_profile: str = "legacy",
+    sealed: bool = False,
+    pin_target: Optional[str] = None,
+    pin_mode: str = "auto",
+    sanitize_env: bool = True,
+    pass_env: Optional[List[str]] = None,
+    cwd: Optional[str] = None,
     client_in: Optional[TextIO] = None,
     client_out: Optional[TextIO] = None,
     err_out: Optional[TextIO] = None,
 ) -> int:
-    """Spawn a child stdio MCP server and enforce runtime Rug-Pull + Passport protection."""
+    """Spawn a child stdio MCP server and enforce runtime Rug-Pull + Scenario-2 + Passport protection."""
     cerr = err_out or sys.stderr
+    if sealed:
+        exit_profile = "sealed"
+        sanitize_env = True
+
     if not command:
         cerr.write("[OUROBOROS PROXY] Error: provide a downstream MCP command after `--` (or use --listen/--upstream).\n")
-        return 2
+        return 16 if exit_profile == "sealed" else 2
 
-    p_code, p_msg = verify_startup_passport(
+    p_code, p_msg, passport_stmt = verify_startup_passport_with_statement(
         require_dsse,
         jwks_path=jwks,
         revocations_path=revocations,
@@ -728,43 +1149,103 @@ def run_stdio_proxy(
         expected_artifact_sha512=expected_artifact_sha512,
         max_revocation_age_hours=max_revocation_age_hours,
         allow_missing_revocations=allow_missing_revocations,
+        enterprise_key_path=enterprise_key,
+        enterprise_approval_path=enterprise_approval,
+        revocation_state_path=revocation_state,
+        freshness_policy=freshness_policy,
+        allow_degraded=allow_degraded,
+        exit_profile=exit_profile,
     )
     if p_code != 0:
         cerr.write(f"[OUROBOROS PASSPORT GATE BLOCKED] {p_msg}\n")
         cerr.flush()
         return p_code
 
+    measured_impl: Optional[Dict[str, Any]] = None
+    if sealed or require_lock or update_lock or pin_target:
+        try:
+            measured_impl = measure_implementation(command, pin_target=pin_target, pin_mode=pin_mode, reject_pyc=sealed)
+        except LockfileIntegrityError as exc:
+            cerr.write(f"[OUROBOROS IMPLEMENTATION PIN ERROR] {exc}\n")
+            cerr.flush()
+            return exc.sealed_code if exit_profile == "sealed" else 3
+
+    if sealed and passport_stmt is not None and measured_impl is not None:
+        subj_digests = set()
+        for s in passport_stmt.get("subject") or []:
+            if isinstance(s, dict) and isinstance(s.get("digest"), dict):
+                for v in s["digest"].values():
+                    subj_digests.add(str(v).lower().removeprefix("sha256:").removeprefix("0x"))
+        impl_dig = (
+            measured_impl.get("tree_sha256")
+            or measured_impl.get("executable_sha256")
+            or measured_impl.get("dist_sha256")
+            or measured_impl.get("oci_digest")
+            or ""
+        ).lower().removeprefix("sha256:")
+        if impl_dig and subj_digests and impl_dig not in subj_digests:
+            cerr.write(f"[OUROBOROS SEALED ERROR] Measured implementation digest {impl_dig[:16]}... not bound in DSSE passport subjects.\n")
+            cerr.flush()
+            return 14
+
     try:
         state = SentinelFirewallState(
             lock_path=Path(lock_file),
             update_lock=update_lock,
             strict_unpinned=strict,
-            require_lock=require_lock,
+            require_lock=require_lock or sealed,
             allow_new_tools=allow_new_tools,
             dlp_enabled=dlp,
+            measured_implementation=measured_impl,
+            allowed_env_names=pass_env,
         )
     except LockfileIntegrityError as exc:
         cerr.write(f"[OUROBOROS PROXY FATAL] {exc}\n")
         cerr.flush()
-        return 3
+        return exc.sealed_code if exit_profile == "sealed" else 3
+
+    tmp_home_ctx = tempfile.TemporaryDirectory(prefix="ouroboros-mcp-")
+    try:
+        safe_env = build_safe_env(pass_env, temp_home=tmp_home_ctx.name, sanitize_env=sanitize_env)
+    except LockfileIntegrityError as exc:
+        tmp_home_ctx.cleanup()
+        cerr.write(f"[OUROBOROS ENV POLICY BLOCKED] {exc}\n")
+        cerr.flush()
+        return exc.sealed_code if exit_profile == "sealed" else 2
 
     cin = client_in or sys.stdin
     cout = client_out or sys.stdout
     out_lock = threading.Lock()
     pending_methods: Dict[Any, str] = {}
 
+    resolved_cmd = list(command)
+    if resolved_cmd[0]:
+        resolved_bin = shutil.which(resolved_cmd[0])
+        if resolved_bin:
+            resolved_cmd[0] = str(Path(resolved_bin).resolve())
+
+    try:
+        cerr.fileno()
+        child_stderr: Any = cerr
+    except Exception:
+        child_stderr = subprocess.DEVNULL
+
     proc = subprocess.Popen(
-        command,
+        resolved_cmd,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=cerr,
+        stderr=child_stderr,
+        env=safe_env,
+        cwd=cwd or (tmp_home_ctx.name if sealed else None),
+        close_fds=True,
+        shell=False,
         text=True,
         encoding="utf-8",
         bufsize=1,
     )
     assert proc.stdin is not None and proc.stdout is not None
 
-    def _write_client(obj: Dict[str, Any]) -> None:
+    def _write_client(obj: Any) -> None:
         with out_lock:
             cout.write(json.dumps(obj, separators=(",", ":")) + "\n")
             cout.flush()
@@ -776,16 +1257,18 @@ def run_stdio_proxy(
             if not line:
                 continue
             try:
-                msg = json.loads(line)
-            except json.JSONDecodeError:
+                msg = verifier.loads_strict(line)
+            except Exception:
                 with out_lock:
                     cout.write(raw_line)
                     cout.flush()
                 continue
 
-            if isinstance(msg, dict) and msg.get("id") in pending_methods:
+            if isinstance(msg, dict) and isinstance(msg.get("id"), (str, int)) and msg.get("id") in pending_methods:
                 rpc_method = pending_methods.pop(msg.get("id"))
                 msg = _scrub_jsonrpc_message(state, msg, rpc_method, cerr)
+            elif isinstance(msg, list):
+                msg = _scrub_batch_or_msg(state, msg, "", cerr, pending_methods)
             _write_client(msg)
 
     t_up = threading.Thread(target=_pump_upstream, daemon=True)
@@ -797,26 +1280,28 @@ def run_stdio_proxy(
             if not line:
                 continue
             try:
-                msg = json.loads(line)
-            except json.JSONDecodeError:
+                msg = verifier.loads_strict(line)
+            except Exception:
                 proc.stdin.write(raw_line)
                 proc.stdin.flush()
+                continue
+
+            blocked_resp = state.check_batch_or_msg(msg)
+            if blocked_resp is not None:
+                cerr.write(f"[OUROBOROS FIREWALL] Rejected request: {blocked_resp}\n")
+                cerr.flush()
+                _write_client(blocked_resp)
                 continue
 
             if isinstance(msg, dict):
                 method = msg.get("method")
                 msg_id = msg.get("id")
-                blocked_resp = state.check_tool_call(msg)
-                if blocked_resp is not None:
-                    cerr.write(
-                        f"[OUROBOROS FIREWALL] Rejected tools/call to '{msg.get('params', {}).get('name')}': "
-                        f"{blocked_resp['error']['message']}\n"
-                    )
-                    cerr.flush()
-                    _write_client(blocked_resp)
-                    continue
-                if method in ("tools/list", "tools/call", "resources/read", "prompts/get") and msg_id is not None:
+                if method in ("tools/list", "tools/call", "resources/read", "prompts/get") and isinstance(msg_id, (str, int)):
                     pending_methods[msg_id] = str(method)
+            elif isinstance(msg, list):
+                for item in msg:
+                    if isinstance(item, dict) and isinstance(item.get("id"), (str, int)) and item.get("method") in ("tools/list", "tools/call", "resources/read", "prompts/get"):
+                        pending_methods[item["id"]] = str(item["method"])
 
             proc.stdin.write(json.dumps(msg, separators=(",", ":")) + "\n")
             proc.stdin.flush()
@@ -825,50 +1310,72 @@ def run_stdio_proxy(
             proc.stdin.close()
         except Exception:
             pass
-        t_up.join(timeout=3)
-        proc.wait(timeout=5)
+        try:
+            t_up.join(timeout=3)
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        finally:
+            tmp_home_ctx.cleanup()
+
+    if state.fatal_exit_code and (exit_profile == "sealed" or sealed):
+        return state.fatal_exit_code
     return int(proc.returncode or 0)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(
         prog="sentinel-proxy",
-        description="Ouroboros Sentinel Zero-Telemetry Runtime MCP Rug-Pull & DSSE Passport Proxy (stdio + Streamable HTTP)",
+        description="Ouroboros Sentinel Zero-Telemetry Runtime MCP Rug-Pull, Scenario-2 & DSSE Passport Proxy",
     )
-    p.add_argument("--lock", default="mcp-lock.json", help="Path to SHA-256 tool lockfile")
-    p.add_argument("--update-lock", action="store_true", help="Re-pin all clean tools into lockfile")
+    p.add_argument("--lock", default="mcp-lock.json", help="Path to SHA-256 tool + implementation lockfile")
+    p.add_argument("--update-lock", action="store_true", help="Re-pin clean tools & implementation into lockfile")
     p.add_argument("--strict", action="store_true", default=True, help="Reject newly appearing unpinned tools (default: enabled)")
     p.add_argument("--allow-new-tools", action="store_true", help="Allow and pin newly appearing tools after initial lock")
     p.add_argument("--require-lock", action="store_true", help="Fail closed at startup if --lock file does not exist")
     p.add_argument("--dlp", dest="dlp", action="store_true", default=True, help="Enable outbound/inbound DLP secret scanning")
     p.add_argument("--no-dlp", dest="dlp", action="store_false", help="Disable DLP secret scanning")
-    # Streamable HTTP reverse-proxy options
-    p.add_argument("--listen", default=None, help="Bind local Streamable HTTP proxy on HOST:PORT (e.g. 127.0.0.1:8787)")
+    p.add_argument("--sealed", action="store_true", help="Enable full OS-SEALED-01 runtime enforcement & exit codes")
+    p.add_argument("--exit-profile", choices=("legacy", "sealed"), default="legacy")
+    p.add_argument("--pin-target", default=None, help="Directory, entrypoint, or Python dist name to pin pre-spawn")
+    p.add_argument("--pin-mode", choices=("auto", "directory_tree", "python_dist", "single_binary", "oci_image"), default="auto")
+    p.add_argument("--inherit-unsafe-env", action="store_true", help="Disable default SAFE_ENV isolation (disallowed with --sealed)")
+    p.add_argument("--pass-env", action="append", default=[], help="Explicitly allow a single env var into child process")
+    p.add_argument("--cwd", default=None, help="Working directory for child MCP server")
+    p.add_argument("--listen", default=None, help="Bind local proxy on HOST:PORT or unix:///path")
     p.add_argument("--upstream", default=None, help="Remote Streamable HTTP MCP endpoint URL")
     p.add_argument("--allow-non-loopback", action="store_true", help="Allow binding non-loopback address in --listen")
-    # DSSE Trust Passport startup admission gate options
     p.add_argument("--require-dsse", default=None, help="Require valid DSSE/in-toto v1 ES256 Trust Passport before launch")
     p.add_argument("--jwks", default=None, help="Path to local RFC 7517 JWKS JSON for --require-dsse")
     p.add_argument("--revocations", default=None, help="Path to local ES256-signed revocations.json for --require-dsse")
-    p.add_argument("--max-revocation-age-hours", type=float, default=168.0, help="Max age of revocations.json in hours (default: 168)")
-    p.add_argument("--allow-missing-revocations", action="store_true", help="Allow --require-dsse without revocations.json")
-    p.add_argument("--expected-commit", default=None, help="Expected 40-char gitCommit SHA in Trust Passport")
-    p.add_argument("--expected-artifact-sha256", default=None, help="Expected bound package/container SHA-256 in Trust Passport")
-    p.add_argument("--expected-artifact-sha512", default=None, help="Expected bound npm tarball SHA-512 in Trust Passport")
+    p.add_argument("--enterprise-key", default=None, help="Path to host-pinned Enterprise IAK JWK/JWKS JSON")
+    p.add_argument("--enterprise-approval", default=None, help="Path to Enterprise Deployment Approval DSSE JSON")
+    p.add_argument("--revocation-state", default=None, help="Path to persistent revocation HWM JSON")
+    p.add_argument("--freshness-policy", choices=("legacy", "sealed-72h"), default="legacy")
+    p.add_argument("--allow-degraded", action="store_true")
+    p.add_argument("--max-revocation-age-hours", type=float, default=168.0)
+    p.add_argument("--allow-missing-revocations", action="store_true")
+    p.add_argument("--expected-commit", default=None)
+    p.add_argument("--expected-artifact-sha256", default=None)
+    p.add_argument("--expected-artifact-sha512", default=None)
     p.add_argument("command", nargs=argparse.REMAINDER)
     pargs = p.parse_args(argv)
 
+    eff_exit = "sealed" if pargs.sealed else pargs.exit_profile
     if pargs.listen or pargs.upstream:
         if not (pargs.listen and pargs.upstream):
             sys.stderr.write("[OUROBOROS PROXY] Error: both --listen and --upstream are required for HTTP mode.\n")
-            return 2
+            return 16 if eff_exit == "sealed" else 2
         return run_http_proxy(
             listen=pargs.listen,
             upstream=pargs.upstream,
             lock_file=pargs.lock,
             update_lock=pargs.update_lock,
             strict=pargs.strict,
-            require_lock=pargs.require_lock,
+            require_lock=pargs.require_lock or pargs.sealed,
             allow_new_tools=pargs.allow_new_tools,
             dlp=pargs.dlp,
             allow_non_loopback=pargs.allow_non_loopback,
@@ -880,6 +1387,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             expected_artifact_sha512=pargs.expected_artifact_sha512,
             max_revocation_age_hours=pargs.max_revocation_age_hours,
             allow_missing_revocations=pargs.allow_missing_revocations,
+            enterprise_key=pargs.enterprise_key,
+            enterprise_approval=pargs.enterprise_approval,
+            revocation_state=pargs.revocation_state,
+            freshness_policy=pargs.freshness_policy,
+            allow_degraded=pargs.allow_degraded,
+            exit_profile=eff_exit,
         )
 
     cmd = list(pargs.command)
@@ -901,6 +1414,18 @@ def main(argv: Optional[List[str]] = None) -> int:
         expected_artifact_sha512=pargs.expected_artifact_sha512,
         max_revocation_age_hours=pargs.max_revocation_age_hours,
         allow_missing_revocations=pargs.allow_missing_revocations,
+        enterprise_key=pargs.enterprise_key,
+        enterprise_approval=pargs.enterprise_approval,
+        revocation_state=pargs.revocation_state,
+        freshness_policy=pargs.freshness_policy,
+        allow_degraded=pargs.allow_degraded,
+        exit_profile=eff_exit,
+        sealed=pargs.sealed,
+        pin_target=pargs.pin_target,
+        pin_mode=pargs.pin_mode,
+        sanitize_env=not pargs.inherit_unsafe_env,
+        pass_env=list(pargs.pass_env or []),
+        cwd=pargs.cwd,
     )
 
 
