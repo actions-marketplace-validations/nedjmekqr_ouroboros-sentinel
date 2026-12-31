@@ -1,56 +1,21 @@
-OUROBOROS SENTINEL PROPRIETARY SOFTWARE LICENSE
+MIT License
 
-Copyright (c) 2026 Ouroboros Sentinel. All Rights Reserved.
+Copyright (c) 2026 Ouroboros Sentinel
 
-NOTICE: This software, source code, documentation, and all associated files
-(collectively, the "Software") are the proprietary and confidential intellectual
-property of Ouroboros Sentinel. Unauthorized copying, modification,
-redistribution, sublicensing, or commercial exploitation is strictly prohibited.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-1. LIMITED GRANT OF LICENSE
-Subject to strict compliance with these terms, Ouroboros Sentinel grants you a
-limited, non-exclusive, non-transferable, non-sublicensable, revocable license
-solely to:
-  (a) download, install, and execute the Software internally for evaluation or
-      personal/internal security auditing of your own repositories and local
-      Model Context Protocol (MCP) configurations; and
-  (b) connect to and interact with the official Ouroboros Sentinel services at
-      https://ouroboros-sentinel.dev and https://api.ouroboros-sentinel.dev.
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-2. RESTRICTIONS & PROHIBITIONS
-Unless explicitly authorized in a separate written commercial license agreement
-executed by Ouroboros Sentinel (contact: security@ouroboros-sentinel.dev), you
-shall NOT, directly or indirectly:
-  (a) sell, resell, rent, lease, sublicense, distribute, or transfer the
-      Software or any portion thereof to any third party;
-  (b) use the Software, or any derivative work thereof, to build, host, offer,
-      or operate a competing security scanner, auditing oracle, MCP firewall,
-      SaaS platform, managed service, or commercial product;
-  (c) modify, adapt, translate, reverse-engineer, white-label, or rebrand the
-      Software for redistribution or external use; or
-  (d) remove, obscure, or alter any copyright, trademark, attribution, or
-      proprietary rights notice contained in the Software.
-
-3. OWNERSHIP
-All right, title, and interest in and to the Software, including all worldwide
-copyrights, trade secrets, trademarks, and other intellectual property rights,
-remain exclusively with Ouroboros Sentinel. No rights are granted by
-implication, estoppel, or otherwise except as expressly stated herein.
-
-4. TERMINATION
-This license automatically terminates without notice if you breach any term of
-this Agreement. Upon termination, you must immediately cease all use of the
-Software and destroy all copies in your possession or control.
-
-5. DISCLAIMER OF WARRANTY & LIMITATION OF LIABILITY
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL
-OUROBOROS SENTINEL OR ITS COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES,
-OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE,
-ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-For commercial, enterprise, OEM, or redistribution licensing inquiries:
-Email: security@ouroboros-sentinel.dev
-Web:   https://ouroboros-sentinel.dev/pricing
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -7,7 +7,7 @@ name = "ouroboros-sentinel"
 version = "3.11.3"
 description = "Layer-1 MCP & AI-Agent Security Verification Oracle: 16 deterministic Python/TypeScript checks, 10-tool MCP server, DSSE/ES256 Trust Passports, local zero-telemetry stdio Rug-Pull Firewall & SARIF 2.1.0 CI Action."
 readme = "README.md"
-license = { text = "Proprietary - All Rights Reserved" }
+license = { text = "MIT" }
 requires-python = ">=3.10"
 dependencies = []
 authors = [
@@ -17,7 +17,7 @@ keywords = ["mcp", "security", "ai-agents", "dsse", "in-toto", "es256", "prompt-
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
-  "License :: Other/Proprietary License",
+  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",

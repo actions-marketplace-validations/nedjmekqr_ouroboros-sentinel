@@ -23,3 +23,11 @@ venv/
 docs/CEO_GROWTH_PLAYBOOK.md
 docs/LAUNCH_KIT_10X.md
 reports/wave*_outbound_dossier.md
+
+# Hardened Pycache & Private Vault Guards
+**/__pycache__/
+*.py[cod]
+cloudflare/
+reports/
+docs/MCP_AND_X402_INTEGRATION.md
+docs/OUTREACH_TEMPLATES.md
