@@ -3,6 +3,8 @@
 [![Ouroboros Sentinel](https://ouroboros-sentinel.dev/badge/nedjmekqr/ouroboros-sentinel.svg)](https://ouroboros-sentinel.dev/trust/nedjmekqr/ouroboros-sentinel)
 [![PyPI](https://img.shields.io/pypi/v/ouroboros-sentinel?color=111110&label=PyPI)](https://pypi.org/project/ouroboros-sentinel/)
 [![License](https://img.shields.io/badge/License-Proprietary_%E2%80%94_All_Rights_Reserved-111110)](./LICENSE)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nedjmekqr/ouroboros-sentinel/badge)](https://scorecard.dev/viewer/?uri=github.com/nedjmekqr/ouroboros-sentinel)
+[![CodeQL](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/codeql.yml/badge.svg)](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/codeql.yml)
 [![Thin Client CI](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/ci.yml)
 [![Public Benchmark CI](https://github.com/ouroboros-sentinel/mcp-security-bench/actions/workflows/benchmark.yml/badge.svg)](https://github.com/ouroboros-sentinel/mcp-security-bench)
 [![GitHub Marketplace](https://img.shields.io/badge/GitHub_Marketplace-SARIF_Action-0E8A5F)](https://github.com/marketplace/actions/ouroboros-sentinel-security-audit)
@@ -32,6 +34,33 @@ Deterministic **Python AST (10 checks) + TypeScript/JS (6 checks) = 16-rule MCP 
 
 ---
 
+## Zero-Ambiguity Data-Flow, Air-Gapped Verification & SBOM
+
+| Mode | Network Egress | Source Retention | Scope |
+|---|---|---|---|
+| `sentinel-proxy` (stdio + Streamable HTTP Firewall) | **None (0 outbound calls)** | **Zero** (local SHA-256 lockfile only) | Supports `stdio` AND loopback Streamable HTTP (`--listen 127.0.0.1:8787 --upstream ...`) + `--require-dsse` startup Trust Passport gate; fails closed on bad/missing lockfiles; blocks new tools & unlisted `tools/call`; hashes full contract (`annotations`, `outputSchema`, `inputSchema`, `description`); quarantines `structuredContent`, `resources/read`, `prompts/get` & DLP leaks |
+| `docs/verify_offline.py` (DSSE / ES256 Verifier) | **None (0 outbound calls)** — verified in CI with `socket.socket` disabled | **Zero** | Verifies DSSE ES256 signature (OpenSSL `cryptography` when installed + pure-stdlib P-256 fallback), **ES256-signed `revocations.json`** + `--max-revocation-age-hours` (default `168h`), mandatory `expires_at`, `audit_passed`, `--expected-commit`, and `--expected-artifact-sha256` / `--expected-artifact-sha512` |
+| `ouroboros-sentinel --audit` CLI / GitHub Action | **HTTPS TLS 1.3 → `api.ouroboros-sentinel.dev`** (explicit `--allow-edge-upload` required; private GitHub repos blocked by default) | **0-second raw-source retention** (ephemeral RAM only; zero D1/log writes in CLI `ephemeral: true` mode) | Deterministic 16-check Python AST + TS/JS audit & SARIF 2.1.0 output |
+
+- **Zero-Dependency CycloneDX 1.5 SBOM:** [`sbom.cdx.json`](./sbom.cdx.json) (verifies **0 third-party runtime dependencies**).
+- **Loopback Streamable HTTP + Trust Passport Startup Gate:**
+  ```bash
+  sentinel-proxy --listen 127.0.0.1:8787 --upstream https://mcp.vendor.example/mcp \
+    --lock mcp-lock.json --require-dsse passport.dsse.json \
+    --jwks jwks.json --revocations revocations.json --max-revocation-age-hours 24
+  ```
+- **Gateway Admission Hooks (`OPA` / `Envoy` / `Pipelock`):** https://ouroboros-sentinel.dev/developers
+- **Air-Gapped Offline Verification Proof:**
+  ```bash
+  python docs/verify_offline.py \
+    --bundle tests/fixtures/tavily_dsse.json \
+    --jwks tests/fixtures/jwks.json \
+    --revocations tests/fixtures/revocations.json
+  ```
+- **Immutable Full-SHA GitHub Action Pinning:** Always pin the full 40-character release commit SHA (stronger than mutable tags; never `@main`).
+
+---
+
 ## 16 Deterministic Security Checks (10 Python AST + 6 TypeScript/JS)
 
 | Check Class | Languages | Severity | Detection Scope |
@@ -51,17 +80,17 @@ Deterministic **Python AST (10 checks) + TypeScript/JS (6 checks) = 16-rule MCP 
 
 ---
 
-## Data Handling, Telemetry & Key Custody
+## Data Handling, Retention, Residency & Key Custody
 
 - **Local `sentinel-proxy` (stdio Rug-Pull Firewall):** 100% local execution with **zero outbound telemetry**. Prompts, tool outputs, and local credentials never leave your machine. Covers local stdio MCP servers (does not intercept unproxied remote HTTP servers or behavioral attacks with unchanged tool schemas).
-- **Hosted Edge Audits (`POST /public/scan`):** Stateless in-memory analysis over TLS 1.3. Raw source code is **not persisted**; only SHA-256 content hashes, rule IDs, line numbers, and public repo slugs are logged for verified public GitHub audits.
+- **Hosted Edge Audits (`POST /public/scan`):** Stateless in-memory analysis in Cloudflare Workers Edge isolate memory (nearest PoP over TLS 1.3) with **0-second raw-source retention**. CLI `--audit` sends `ephemeral: true` (zero D1/KV/log writes) and blocks local/private-repo uploads unless `--allow-edge-upload` (or `allow_private_edge_upload: 'true'` with an Enterprise Pilot DPA) is explicitly set.
 - **Signing-Key Custody:** ECDSA P-256 (`ES256`) private keys are stored solely in encrypted Cloudflare Worker Secrets (`kid: ouroboros-p256-v1`). Verify signatures offline against `/.well-known/jwks.json` and refresh `/.well-known/revocations.json` periodically.
 
 ---
 
 ## Pinned GitHub Action (Native SARIF 2.1.0 Code Scanning)
 
-Always pin an immutable release tag (never `@main`) in production CI workflows:
+Always pin an immutable release tag or 40-char commit SHA (never `@main`) in production CI workflows:
 
 ```yaml
 name: Ouroboros Sentinel Security Gate
@@ -73,7 +102,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: nedjmekqr/ouroboros-sentinel@v3.11.0
+      - uses: nedjmekqr/ouroboros-sentinel@5e4637ea532f27985dfa725242aa7ceb32b861bb # v3.11.2
         with:
           target: src
           format: sarif

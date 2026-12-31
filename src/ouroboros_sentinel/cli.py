@@ -1,7 +1,8 @@
 """Thin Edge CLI for Ouroboros Sentinel (Python/TS/JS audit + SARIF 2.1.0).
 
-Calls the hosted Cloudflare Edge Oracle (`https://sentinel.ouroboros-sentinel.workers.dev`)
-with zero external dependencies.
+Calls the hosted Cloudflare Edge Oracle (`https://api.ouroboros-sentinel.dev`)
+with zero external dependencies and ephemeral (0-second raw-source retention) mode.
+Private repositories and local files require explicit `--allow-edge-upload` consent.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ from typing import Any, Dict, List, Optional
 import urllib.error
 import urllib.request
 
-DEFAULT_EDGE_URL = "https://sentinel.ouroboros-sentinel.workers.dev"
+DEFAULT_EDGE_URL = "https://api.ouroboros-sentinel.dev"
+CLIENT_VERSION = "3.11.3"
 
 
 def _sarif_level(severity: str) -> str:
@@ -64,8 +66,8 @@ def build_sarif_report(file_results: List[tuple[str, Dict[str, Any]]]) -> Dict[s
                 "tool": {
                     "driver": {
                         "name": "Ouroboros Sentinel",
-                        "version": "3.2.3",
-                        "informationUri": DEFAULT_EDGE_URL,
+                        "version": CLIENT_VERSION,
+                        "informationUri": "https://ouroboros-sentinel.dev",
                         "rules": list(rules_map.values()),
                     }
                 },
@@ -75,25 +77,79 @@ def build_sarif_report(file_results: List[tuple[str, Dict[str, Any]]]) -> Dict[s
     }
 
 
-def _scan_edge(edge_url: str, code: str, repository: str) -> Dict[str, Any]:
+def _check_edge_upload_consent(allow_flag: bool) -> Optional[str]:
+    """Fail closed unless operator explicitly consents to TLS 1.3 Edge transmission."""
+    env_allow = os.environ.get("OUROBOROS_ALLOW_EDGE_UPLOAD", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    consented = allow_flag or env_allow
+
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        vis = os.environ.get("GITHUB_REPOSITORY_VISIBILITY", "").strip().lower()
+        is_private: Optional[bool] = True if vis in ("private", "internal") else (False if vis == "public" else None)
+        ev_path = os.environ.get("GITHUB_EVENT_PATH", "").strip()
+        if ev_path and Path(ev_path).is_file():
+            try:
+                ev = json.loads(Path(ev_path).read_text(encoding="utf-8"))
+                priv_val = (ev.get("repository") or {}).get("private")
+                if isinstance(priv_val, bool):
+                    is_private = priv_val
+            except Exception:
+                pass
+        if is_private is not False and not env_allow:
+            return (
+                "Refused: this GitHub Actions repository appears private/internal (or visibility is unknown). "
+                "`--audit` transmits target .py/.ts/.js files over TLS 1.3 to api.ouroboros-sentinel.dev "
+                "for ephemeral in-memory evaluation (0s retention). Pass `allow_private_edge_upload: 'true'` "
+                "(or OUROBOROS_ALLOW_EDGE_UPLOAD=true) only if covered by an Enterprise Pilot DPA."
+            )
+        if not consented:
+            return (
+                "Refused: pass `--allow-edge-upload` (or set OUROBOROS_ALLOW_EDGE_UPLOAD=true) "
+                "to confirm TLS 1.3 transmission to api.ouroboros-sentinel.dev."
+            )
+        return None
+
+    if not consented:
+        return (
+            "Refused: `--audit` transmits target .py/.ts/.js files over TLS 1.3 to "
+            "api.ouroboros-sentinel.dev for ephemeral in-memory AST analysis (0s raw-source retention, "
+            "zero ledger writes). Re-run with `--allow-edge-upload` (or OUROBOROS_ALLOW_EDGE_UPLOAD=true) "
+            "for non-sensitive code, or contact security@ouroboros-sentinel.dev for an Enterprise Pilot DPA."
+        )
+    return None
+
+
+def _scan_edge(edge_url: str, code: str) -> Dict[str, Any]:
     req = urllib.request.Request(
         f"{edge_url.rstrip('/')}/public/scan",
-        data=json.dumps({"code": code, "repository": repository}).encode("utf-8"),
+        data=json.dumps({"code": code, "ephemeral": True}).encode("utf-8"),
         headers={
             "Content-Type": "application/json",
-            "User-Agent": "Ouroboros-Sentinel-CLI/3.2.3",
+            "User-Agent": f"Ouroboros-Sentinel-CLI/{CLIENT_VERSION}",
         },
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        data = json.loads(resp.read().decode("utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("audit"), dict):
+        raise ValueError("Malformed Edge response: missing 'audit' object")
+    return data
 
 
 def run_audit(
     target_path: str,
     output_format: str = "json",
     output_file: Optional[str] = None,
+    allow_edge_upload: bool = False,
 ) -> int:
+    consent_err = _check_edge_upload_consent(allow_edge_upload)
+    if consent_err:
+        print(consent_err, file=sys.stderr)
+        return 2
+
     edge_url = os.environ.get("OUROBOROS_EDGE_URL", DEFAULT_EDGE_URL).strip() or DEFAULT_EDGE_URL
     target = Path(target_path)
     exts = {".py", ".ts", ".tsx", ".js", ".mjs"}
@@ -113,8 +169,12 @@ def run_audit(
     all_passed = True
     for p in paths:
         src = p.read_text(encoding="utf-8", errors="replace")
-        res = _scan_edge(edge_url, src, p.name)
-        audit = res.get("audit", {}) if isinstance(res, dict) else {}
+        try:
+            res = _scan_edge(edge_url, src)
+        except Exception as exc:
+            print(f"[OUROBOROS CLI ERROR] Edge scan failed for {p}: {exc}", file=sys.stderr)
+            return 2
+        audit = res["audit"]
         if not audit.get("passed", False):
             all_passed = False
         file_results.append((p.as_posix(), audit))
@@ -153,26 +213,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         return run_audit_mcp_config(config_path=pargs.config, offline=pargs.offline)
 
     if raw_argv and raw_argv[0] == "proxy":
-        from .proxy import run_stdio_proxy
+        from .proxy import main as proxy_main
 
-        p = argparse.ArgumentParser(
-            prog="ouroboros-sentinel proxy",
-            description="Runtime MCP Rug-Pull Firewall",
-        )
-        p.add_argument("--lock", default="mcp-lock.json")
-        p.add_argument("--update-lock", action="store_true")
-        p.add_argument("--strict", action="store_true")
-        p.add_argument("command", nargs=argparse.REMAINDER)
-        pargs = p.parse_args(raw_argv[1:])
-        cmd = list(pargs.command)
-        if cmd and cmd[0] == "--":
-            cmd = cmd[1:]
-        return run_stdio_proxy(
-            cmd,
-            lock_file=pargs.lock,
-            update_lock=pargs.update_lock,
-            strict=pargs.strict,
-        )
+        return proxy_main(raw_argv[1:])
 
     parser = argparse.ArgumentParser(
         prog="ouroboros-sentinel",
@@ -180,6 +223,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument(
         "--audit", metavar="PATH", help="Audit a Python/TS/JS file or directory via the Edge Oracle"
+    )
+    parser.add_argument(
+        "--allow-edge-upload",
+        action="store_true",
+        help="Confirm TLS 1.3 upload of target source files to api.ouroboros-sentinel.dev (0s retention)",
     )
     parser.add_argument(
         "--format",
@@ -205,7 +253,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         return mcp_main()
 
     if args.audit:
-        return run_audit(args.audit, output_format=args.format, output_file=args.output)
+        return run_audit(
+            args.audit,
+            output_format=args.format,
+            output_file=args.output,
+            allow_edge_upload=args.allow_edge_upload,
+        )
 
     parser.print_help()
     return 0
