@@ -1,0 +1,22 @@
+[Unit]
+Description=Isolated Node.js MCP Backend (%i) - V8 JIT Disabled for W^X
+After=ouroboros-proxy.service
+
+[Service]
+Type=simple
+User=mcp-%i
+Group=mcp-%i
+Environment=NODE_OPTIONS=--jitless
+Environment=NPM_CONFIG_UPDATE_NOTIFIER=false
+ExecStart=/usr/bin/node /srv/mcp/%i/dist/index.js
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+MemoryDenyWriteExecute=yes
+ReadOnlyPaths=/srv/mcp/%i
+RestrictAddressFamilies=AF_UNIX AF_INET
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077

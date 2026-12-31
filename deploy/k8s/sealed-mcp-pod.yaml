@@ -1,0 +1,59 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sealed-mcp-workload
+  labels:
+    app: sealed-mcp-workload
+spec:
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  initContainers:
+    - name: ouroboros-admission-gate
+      image: python:3.12-slim
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      command:
+        - ouroboros-sentinel
+        - verify
+        - --bundle
+        - /trust/passport.dsse.json
+        - --jwks
+        - /trust/jwks.json
+        - --revocations
+        - /trust/revocations.json
+        - --enterprise-key
+        - /trust/enterprise-iak.jwk.json
+        - --enterprise-approval
+        - /trust/enterprise-approval.dsse.json
+        - --revocation-state
+        - /state/revocation-hwm.json
+        - --freshness-policy
+        - sealed-72h
+        - --exit-profile
+        - sealed
+      volumeMounts:
+        - name: trust-material
+          mountPath: /trust
+          readOnly: true
+        - name: hwm-state
+          mountPath: /state
+  containers:
+    - name: mcp-server
+      image: registry.local/mcp/server@sha256:REPLACE_WITH_VERIFIED_DIGEST
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+  volumes:
+    - name: trust-material
+      configMap:
+        name: ouroboros-trust-bundle
+    - name: hwm-state
+      persistentVolumeClaim:
+        claimName: ouroboros-hwm-pvc
