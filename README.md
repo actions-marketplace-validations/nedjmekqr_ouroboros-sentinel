@@ -2,7 +2,7 @@
 
 [![Ouroboros Sentinel](https://ouroboros-sentinel.dev/badge/nedjmekqr/ouroboros-sentinel.svg)](https://ouroboros-sentinel.dev/trust/nedjmekqr/ouroboros-sentinel)
 [![PyPI](https://img.shields.io/pypi/v/ouroboros-sentinel?color=111110&label=PyPI)](https://pypi.org/project/ouroboros-sentinel/)
-[![License](https://img.shields.io/badge/License-Proprietary_%E2%80%94_All_Rights_Reserved-111110)](./LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0E8A5F)](./LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nedjmekqr/ouroboros-sentinel/badge)](https://scorecard.dev/viewer/?uri=github.com/nedjmekqr/ouroboros-sentinel)
 [![CodeQL](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/codeql.yml/badge.svg)](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/codeql.yml)
 [![Thin Client CI](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/ci.yml/badge.svg)](https://github.com/nedjmekqr/ouroboros-sentinel/actions/workflows/ci.yml)
@@ -12,7 +12,7 @@
 
 Deterministic **Python AST (10 checks) + TypeScript/JS (6 checks) = 16-rule MCP Security Auditor**, local stdio **Cryptographic MCP Rug-Pull Firewall (`sentinel-proxy`)**, **SARIF 2.1.0 GitHub Action**, and offline-verifiable **ECDSA P-256 (`ES256` / RFC 7517 JWKS)** security attestation oracle operated by the DNS-verified GitHub Organization **[github.com/ouroboros-sentinel](https://github.com/ouroboros-sentinel)**.
 
-> **Official Client (Proprietary — All Rights Reserved):** This repository distributes the official Ouroboros Sentinel MCP thin client, local stdio rug-pull proxy, Edge CLI, and SARIF GitHub Action backed by `https://ouroboros-sentinel.dev`. Copyright © 2026 Ouroboros Sentinel. All rights reserved. See [LICENSE](./LICENSE) for commercial licensing terms. Our public black-box accuracy benchmark corpus is published separately under MIT at [ouroboros-sentinel/mcp-security-bench](https://github.com/ouroboros-sentinel/mcp-security-bench).
+> **Open-Source Integration SDK, Rug-Pull Proxy & SARIF Action (MIT License):** This repository distributes the open-source Ouroboros Sentinel MCP client, local zero-telemetry `sentinel-proxy` firewall, offline DSSE/ES256 verifier, passive remote MCP posture checker, and SARIF 2.1.0 GitHub Action under the [MIT License](./LICENSE). The 16-rule deterministic Ouroboros Sentinel Edge AST engine operated at `https://ouroboros-sentinel.dev` remains Proprietary Software (All Rights Reserved). Our 80-fixture reproducible accuracy corpus is published under MIT at [ouroboros-sentinel/mcp-security-bench](https://github.com/ouroboros-sentinel/mcp-security-bench).
 
 ---
 
@@ -20,7 +20,7 @@ Deterministic **Python AST (10 checks) + TypeScript/JS (6 checks) = 16-rule MCP 
 
 | Verification Surface | Canonical URL |
 |---|---|
-| **Live Public MCP Security Index (1,015+ Audited Servers)** | https://ouroboros-sentinel.dev/index |
+| **Live Public MCP Security Index (1,016+ Audited Servers)** | https://ouroboros-sentinel.dev/index |
 | **Zero-Signup Live GitHub Repo / PR Scanner** | https://ouroboros-sentinel.dev/scan |
 | **Trust Center, Anti-Pay-to-Play Charter & Privacy/Key Custody** | https://ouroboros-sentinel.dev/trust-center |
 | **Reproducible Head-to-Head Benchmarks (Ouroboros vs Bandit vs Semgrep)** | https://ouroboros-sentinel.dev/benchmarks · [GitHub Repo](https://github.com/ouroboros-sentinel/mcp-security-bench) |
@@ -56,6 +56,10 @@ Deterministic **Python AST (10 checks) + TypeScript/JS (6 checks) = 16-rule MCP 
     --bundle tests/fixtures/tavily_dsse.json \
     --jwks tests/fixtures/jwks.json \
     --revocations tests/fixtures/revocations.json
+  ```
+- **Passive Remote MCP Endpoint Posture Check:**
+  ```bash
+  python docs/remote_mcp_posture.py --url https://api.ouroboros-sentinel.dev/mcp
   ```
 - **Immutable Full-SHA GitHub Action Pinning:** Always pin the full 40-character release commit SHA (stronger than mutable tags; never `@main`).
 
@@ -124,7 +128,7 @@ claude mcp add --transport http ouroboros https://api.ouroboros-sentinel.dev/mcp
 Or run locally via `pip install ouroboros-sentinel` (`python -m ouroboros_sentinel.mcp_server`).
 
 **Exposed MCP Surface (`2025-11-25`):**
-- **10 Annotated Tools:** `audit_python_code`, `scan_github_pr`, `check_repo_reputation`, `verify_before_install`, `pin_mcp_manifest`, `get_audit_history`, `verify_certificate`, `check_revocation_status`, `submit_dispute_or_reaudit`, and `x402_paid_audit`.
+- **10 Annotated Tools:** `audit_python_code`, `scan_github_pr`, `check_repo_reputation`, `verify_before_install`, `pin_mcp_manifest`, `get_audit_history`, `verify_certificate`, `check_revocation_status`, `submit_dispute_or_reaudit`, and `x402_paid_audit` (automated paid audit endpoint).
 - **6 Resources:** `ouroboros://trust-manifest`, `ouroboros://jwks`, `ouroboros://revocations`, `ouroboros://rules`, `ouroboros://benchmark/latest`, `ouroboros://charter`.
 - **3 Prompts:** `pre_install_security_review`, `audit_pull_request`, `dispute_false_positive`.
 
